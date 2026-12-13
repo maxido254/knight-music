@@ -1,7 +1,9 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
 import { signRequest } from './sigv4.js';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
+const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
 const $ = (s, r = document) => r.querySelector(s);
 
 // ------------------------------------------------------------------ helpers
@@ -48,6 +50,8 @@ const state = {
   queue: [],
   filter: '',
   publishing: false,
+  compress: store.get('kn_compress') !== 'off',
+  kbps: Number(store.get('kn_kbps')) || 128,
 };
 const signedIn = () => !!(state.cfg.account && state.cfg.bucket && state.cfg.accessKey && state.cfg.secretKey && state.cfg.publicUrl);
 const pub = (path) => (path ? `${state.cfg.publicUrl.replace(/\/+$/, '')}/${path}` : '');
@@ -141,10 +145,13 @@ const toB64 = (u8) => {
   return btoa(s);
 };
 
+let renderTimer = 0;
+const renderSoon = () => { if (!renderTimer) renderTimer = setTimeout(() => { renderTimer = 0; render(); }, 250); };
+
 async function addFiles(files) {
-  const list = [...files].filter((f) => AUDIO_EXTS.includes(extOf(f.name)));
+  const list = [...files].filter((f) => ALL_EXTS.includes(extOf(f.name)));
   const skipped = files.length - list.length;
-  if (skipped) toast(`${skipped} file(s) skipped: not a music file`);
+  if (skipped) toast(`${skipped} file(s) skipped: not a music or video file`);
   for (const file of list) {
     const q = { file, status: 'reading', meta: null, id: '', note: '' };
     state.queue.push(q);
@@ -152,13 +159,34 @@ async function addFiles(files) {
     try {
       const buf = await file.arrayBuffer();
       q.id = hex(await crypto.subtle.digest('SHA-256', buf)).slice(0, 16);
+      const ext = extOf(file.name);
+      const isVideo = VIDEO_EXTS.includes(ext);
       q.meta = await readTags(file);
       const dup = state.songs.some((s) => s.id === q.id) || state.queue.some((o) => o !== q && o.id === q.id);
-      q.status = dup ? 'dup' : 'ready';
-      q.note = dup ? 'Already in the library' : '';
+      if (dup) { q.status = 'dup'; q.note = 'Already in the library'; render(); continue; }
+
+      // Video -> MP3, and optionally shrink songs that are bigger than the chosen quality needs.
+      const kbpsNow = q.meta.durationSec ? (file.size * 8) / q.meta.durationSec / 1000 : Infinity;
+      const needsConvert = isVideo || (state.compress && kbpsNow > state.kbps * 1.15);
+      q.out = { blob: file, ext, durationSec: q.meta.durationSec };
+      if (needsConvert) {
+        q.status = 'converting'; q.note = isVideo ? 'Taking the sound out of the video…' : `Shrinking to ${state.kbps} kbps…`; render();
+        const r = await toMp3(file, state.kbps, (p) => { q.note = `${isVideo ? 'Converting' : 'Shrinking'}… ${Math.round(p * 100)}%`; renderSoon(); });
+        q.out = { blob: r.blob, ext: 'mp3', durationSec: r.durationSec };
+        q.meta.durationSec = q.meta.durationSec || r.durationSec;
+        q.note = `${fmtSize(file.size)} → ${fmtSize(r.blob.size)}`;
+      }
+
+      // Cover: video frame, else the tagged picture (shrunk), else a generated design.
+      let coverBytes = null;
+      if (isVideo) coverBytes = await videoFrame(file);
+      if (!coverBytes && q.meta.cover) { try { coverBytes = await shrinkImage(new Blob([q.meta.cover.bytes], { type: q.meta.cover.mime })); } catch {} }
+      if (!coverBytes) coverBytes = await generatedCover(q.meta.title, q.meta.artist);
+      q.meta.cover = { bytes: coverBytes, ext: 'jpg', mime: 'image/jpeg' };
+      q.status = 'ready';
     } catch (e) {
       q.status = 'error';
-      q.note = 'Could not read this file';
+      q.note = e.message || 'Could not read this file';
     }
     render();
   }
@@ -175,9 +203,9 @@ async function publish() {
     q.status = 'uploading';
     render();
     try {
-      const ext = extOf(q.file.name), m = q.meta;
+      const ext = q.out.ext, m = q.meta;
       const file = `music/${q.id}.${ext}`;
-      const add = [{ key: file, body: q.file, type: q.file.type || 'audio/mpeg' }];
+      const add = [{ key: file, body: q.out.blob, type: ext === 'mp3' ? 'audio/mpeg' : (q.file.type || 'audio/mpeg') }];
       let cover = null;
       if (m.cover) {
         const hash = hex(await crypto.subtle.digest('SHA-1', m.cover.bytes)).slice(0, 20);
@@ -185,7 +213,7 @@ async function publish() {
         if (!coverSeen.has(cover)) { add.push({ key: cover, body: new Blob([m.cover.bytes], { type: m.cover.mime }), type: m.cover.mime }); coverSeen.add(cover); }
       }
       const song = { id: q.id, title: m.title, artist: m.artist, album: m.album, year: m.year, genre: m.genre,
-        durationSec: m.durationSec, size: q.file.size, format: ext, file, cover, addedAt: Date.now() };
+        durationSec: m.durationSec || q.out.durationSec, size: q.out.blob.size, format: ext, file, cover, addedAt: Date.now() };
       await save({ add, mutate: (j) => { if (!j.songs.some((s) => s.id === song.id)) j.songs.unshift(song); return j; } });
       q.status = 'done';
       done++;
@@ -228,26 +256,31 @@ function loginDialog() {
 }
 
 function viewUpload() {
-  const input = h('input', { type: 'file', multiple: true, accept: AUDIO_EXTS.map((e) => `.${e}`).join(','), hidden: true, onchange: (e) => { addFiles(e.target.files); e.target.value = ''; } });
+  const input = h('input', { type: 'file', multiple: true, accept: ALL_EXTS.map((e) => `.${e}`).join(','), hidden: true, onchange: (e) => { addFiles(e.target.files); e.target.value = ''; } });
   const drop = h('div', { class: 'drop', onclick: () => input.click() },
-    h('b', null, 'Drop music files here'), h('div', null, 'or click to choose. mp3, m4a, flac, ogg, wav…'), input);
+    h('b', null, 'Drop music or video files here'), h('div', null, 'or click to choose. Videos are turned into songs automatically.'), input);
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
 
   const ready = state.queue.filter((q) => q.status === 'ready').length;
-  const label = { reading: 'Reading…', ready: 'Ready', dup: 'Duplicate', uploading: 'Uploading…', done: 'Published', error: 'Failed' };
-  const cls = { ready: 'ok', done: 'ok', dup: 'warn', error: 'bad' };
+  const label = { reading: 'Reading…', converting: 'Converting…', ready: 'Ready', dup: 'Duplicate', uploading: 'Uploading…', done: 'Published', error: 'Failed' };
+  const cls = { converting: 'warn', ready: 'ok', done: 'ok', dup: 'warn', error: 'bad' };
   return h('div', null,
     h('h1', null, 'Upload music'),
     h('p', { class: 'sub' }, 'Artist, album, year and cover are read from each file automatically.'),
+    h('div', { class: 'card opts' },
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: state.compress, onchange: (e) => { state.compress = e.target.checked; store.set('kn_compress', e.target.checked ? 'on' : 'off'); } }), ' Make songs smaller'),
+      h('select', { onchange: (e) => { state.kbps = Number(e.target.value); store.set('kn_kbps', String(state.kbps)); } },
+        [[96, '96 kbps · smallest'], [128, '128 kbps · good (recommended)'], [192, '192 kbps · high quality']].map(([v, t]) => h('option', { value: v, selected: v === state.kbps }, t))),
+      h('span', { class: 'm' }, 'Videos always become MP3. Applies to files you add next.')),
     drop,
     state.queue.length ? h('div', { class: 'card mt' },
       state.queue.map((q) => h('div', { class: 'item' },
         h('div', { class: 'cov', style: q.meta?.cover ? { backgroundImage: `url("${URL.createObjectURL(new Blob([q.meta.cover.bytes], { type: q.meta.cover.mime }))}")` } : {} }),
         h('div', { class: 'grow' },
           h('div', { class: 't' }, q.meta?.title || q.file.name),
-          h('div', { class: 'm' }, q.meta ? `${q.meta.artist}${q.meta.album ? ' · ' + q.meta.album : ''} · ${fmtDur(q.meta.durationSec)} · ${fmtSize(q.file.size)}` : fmtSize(q.file.size)),
+          h('div', { class: 'm' }, q.meta ? `${q.meta.artist}${q.meta.album ? ' · ' + q.meta.album : ''} · ${fmtDur(q.meta.durationSec)} · ${fmtSize((q.out?.blob || q.file).size)}` : fmtSize(q.file.size)),
           q.note ? h('div', { class: 'm' }, q.note) : null),
         h('span', { class: `tag ${cls[q.status] || ''}` }, label[q.status]))),
       h('div', { class: 'row mt' },

@@ -48,3 +48,4 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding
 a{color:var(--pink)}
 .mt{margin-top:14px}
 @media(max-width:600px){main{padding:16px 12px 80px}.top{padding:10px 12px}}
+.opts{display:flex;gap:14px;align-items:center;flex-wrap:wrap}.chk{display:flex;align-items:center;gap:6px;margin:0;color:var(--text)}select{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
