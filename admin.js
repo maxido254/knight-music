@@ -1,0 +1,339 @@
+import { parseBlob, selectCover } from './vendor/music-metadata.js';
+import { signRequest } from './sigv4.js';
+
+const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
+const $ = (s, r = document) => r.querySelector(s);
+
+// ------------------------------------------------------------------ helpers
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style') Object.assign(el.style, v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+const store = {
+  get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
+};
+function toast(msg) {
+  const t = h('div', { class: 'toast' }, msg);
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), 5000);
+}
+const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+export function nameKey(s) {
+  return String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+const clean = (s, n = 200) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+// "Artist feat. Someone" -> "Artist"
+export function primaryName(s) {
+  return clean(s).replace(/\s+(feat\.?|ft\.?|featuring)\s+.*$/i, '').replace(/\s*[\(\[]\s*(feat\.?|ft\.?|featuring)\s+.*$/i, '').trim();
+}
+
+// ------------------------------------------------------------------ state
+function loadCfg() { try { return JSON.parse(store.get('kn_r2') || '{}'); } catch { return {}; } }
+const state = {
+  cfg: loadCfg(), // { account, bucket, accessKey, secretKey, publicUrl }
+  view: 'upload',
+  songs: [],
+  queue: [],
+  filter: '',
+  publishing: false,
+};
+const signedIn = () => !!(state.cfg.account && state.cfg.bucket && state.cfg.accessKey && state.cfg.secretKey && state.cfg.publicUrl);
+const pub = (path) => (path ? `${state.cfg.publicUrl.replace(/\/+$/, '')}/${path}` : '');
+
+// ------------------------------------------------------------------ storage (Cloudflare R2, S3 API)
+async function s3(method, key, { body, type, cache } = {}) {
+  const { account, bucket, accessKey, secretKey } = state.cfg;
+  const url = `https://${account}.r2.cloudflarestorage.com/${bucket}/${key}`;
+  const extra = {};
+  if (type) extra['content-type'] = type;
+  if (cache) extra['cache-control'] = cache;
+  const headers = await signRequest({ method, url, headers: extra, accessKey, secretKey });
+  let r;
+  try { r = await fetch(url, { method, headers, body }); }
+  catch { throw new Error('Could not reach R2. Check the Account ID and that the bucket CORS rule allows this page.'); }
+  if (!r.ok && !(method === 'GET' && r.status === 404)) {
+    const text = await r.text().catch(() => '');
+    const code = (text.match(/<Code>(.*?)<\/Code>/) || [])[1] || r.status;
+    throw new Error(r.status === 403 ? `R2 refused the request (${code}). Check the access keys and that they can write to the bucket.` : `R2 error: ${code}`);
+  }
+  return r;
+}
+
+async function readDb() {
+  const r = await s3('GET', 'songs.json');
+  if (r.status === 404) return { version: 1, songs: [] };
+  return JSON.parse(await r.text());
+}
+async function writeDb(db) {
+  db.updatedAt = Date.now();
+  await s3('PUT', 'songs.json', { body: JSON.stringify(db), type: 'application/json', cache: 'no-cache' });
+  state.songs = db.songs;
+}
+async function loadSongs() {
+  if (!signedIn()) return;
+  try {
+    const r = await fetch(`${pub('songs.json')}?t=${Date.now()}`, { cache: 'no-store' });
+    state.songs = r.ok ? (await r.json()).songs || [] : [];
+  } catch { state.songs = []; }
+}
+
+/**
+ * Uploads the files first, then rewrites songs.json from the latest copy in the bucket,
+ * then deletes removed files. The app never sees a song whose file is missing.
+ */
+async function save({ add = [], remove = [], mutate }) {
+  for (const f of add) await s3('PUT', f.key, { body: f.body, type: f.type, cache: 'public, max-age=31536000, immutable' });
+  const db = mutate(await readDb());
+  await writeDb(db);
+  for (const k of remove) await s3('DELETE', k);
+  return db;
+}
+
+// ------------------------------------------------------------------ reading files
+const extOf = (name) => (name.split('.').pop() || '').toLowerCase();
+
+function fromFilename(name) {
+  const base = name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').replace(/^\s*\d{1,3}\s*[-.)]\s*/, '').trim();
+  const m = base.match(/^(.+?)\s+-\s+(.+)$/);
+  return m ? { artist: m[1], title: m[2] } : { artist: '', title: base };
+}
+
+async function readTags(file) {
+  let md = null;
+  try { md = await parseBlob(file, { duration: true }); } catch {}
+  const c = md?.common || {};
+  const guess = fromFilename(file.name);
+  const artistRaw = clean(c.albumartist) || clean(c.artists?.[0]) || clean(c.artist) || guess.artist;
+  const artist = primaryName(artistRaw) || 'Unknown Artist';
+  let cover = null;
+  const pic = md ? selectCover(c.picture) : null;
+  if (pic?.data?.length) {
+    const type = (pic.format || '').toLowerCase();
+    const ext = type.includes('png') ? 'png' : type.includes('gif') ? 'gif' : type.includes('webp') ? 'webp' : 'jpg';
+    cover = { bytes: new Uint8Array(pic.data), ext, mime: ext === 'jpg' ? 'image/jpeg' : `image/${ext}` };
+  }
+  return {
+    title: clean(c.title) || guess.title || file.name,
+    artist,
+    album: clean(c.album),
+    year: c.year || null,
+    genre: clean(c.genre?.[0], 60),
+    durationSec: Math.round((md?.format?.duration || 0) * 10) / 10,
+    cover,
+  };
+}
+
+const toB64 = (u8) => {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+async function addFiles(files) {
+  const list = [...files].filter((f) => AUDIO_EXTS.includes(extOf(f.name)));
+  const skipped = files.length - list.length;
+  if (skipped) toast(`${skipped} file(s) skipped: not a music file`);
+  for (const file of list) {
+    const q = { file, status: 'reading', meta: null, id: '', note: '' };
+    state.queue.push(q);
+    render();
+    try {
+      const buf = await file.arrayBuffer();
+      q.id = hex(await crypto.subtle.digest('SHA-256', buf)).slice(0, 16);
+      q.meta = await readTags(file);
+      const dup = state.songs.some((s) => s.id === q.id) || state.queue.some((o) => o !== q && o.id === q.id);
+      q.status = dup ? 'dup' : 'ready';
+      q.note = dup ? 'Already in the library' : '';
+    } catch (e) {
+      q.status = 'error';
+      q.note = 'Could not read this file';
+    }
+    render();
+  }
+}
+
+async function publish() {
+  const ready = state.queue.filter((q) => q.status === 'ready');
+  if (!ready.length || state.publishing) return;
+  state.publishing = true;
+  render();
+  let done = 0;
+  const coverSeen = new Set(state.songs.map((s) => s.cover).filter(Boolean));
+  for (const q of ready) {
+    q.status = 'uploading';
+    render();
+    try {
+      const ext = extOf(q.file.name), m = q.meta;
+      const file = `music/${q.id}.${ext}`;
+      const add = [{ key: file, body: q.file, type: q.file.type || 'audio/mpeg' }];
+      let cover = null;
+      if (m.cover) {
+        const hash = hex(await crypto.subtle.digest('SHA-1', m.cover.bytes)).slice(0, 20);
+        cover = `covers/${hash}.${m.cover.ext}`;
+        if (!coverSeen.has(cover)) { add.push({ key: cover, body: new Blob([m.cover.bytes], { type: m.cover.mime }), type: m.cover.mime }); coverSeen.add(cover); }
+      }
+      const song = { id: q.id, title: m.title, artist: m.artist, album: m.album, year: m.year, genre: m.genre,
+        durationSec: m.durationSec, size: q.file.size, format: ext, file, cover, addedAt: Date.now() };
+      await save({ add, mutate: (j) => { if (!j.songs.some((s) => s.id === song.id)) j.songs.unshift(song); return j; } });
+      q.status = 'done';
+      done++;
+    } catch (e) {
+      q.status = 'error'; q.note = e.message; toast(e.message);
+      break;
+    }
+    render();
+  }
+  state.publishing = false;
+  if (done) toast(`${done} song${done > 1 ? 's' : ''} published. The app sees them right away.`);
+  render();
+}
+
+// ------------------------------------------------------------------ views
+function coverStyle(path) { return path ? { backgroundImage: `url("${pub(path)}")` } : {}; }
+
+function loginDialog() {
+  const dlg = $('#dlg');
+  const c = state.cfg;
+  const field = (k, label, type = 'text', ph = '') => { const i = h('input', { type, value: c[k] || '', placeholder: ph }); return [h('label', null, label), i, i]; };
+  const f = { account: field('account', 'Cloudflare Account ID', 'text', '32 letters and digits'), bucket: field('bucket', 'Bucket name', 'text', 'knight-music'),
+    accessKey: field('accessKey', 'Access Key ID', 'text'), secretKey: field('secretKey', 'Secret Access Key', 'password'),
+    publicUrl: field('publicUrl', 'Public bucket URL', 'text', 'https://pub-xxxxxxxx.r2.dev') };
+  dlg.replaceChildren(
+    h('h2', null, 'Connect your R2 bucket'),
+    h('p', { class: 'm' }, 'Saved only in this browser and sent only to Cloudflare. See the README for the 5-minute setup.'),
+    ...Object.values(f).map((x) => [x[0], x[1]]).flat(),
+    h('div', { class: 'row mt' },
+      h('button', { class: 'btn primary', onclick: async () => {
+        const next = {}; for (const [k, x] of Object.entries(f)) next[k] = x[2].value.trim();
+        next.publicUrl = next.publicUrl.replace(/\/+$/, '');
+        if (next.publicUrl && !/^https?:\/\//.test(next.publicUrl)) next.publicUrl = 'https://' + next.publicUrl;
+        const old = state.cfg; state.cfg = next;
+        try { await readDb(); store.set('kn_r2', JSON.stringify(next)); await loadSongs(); dlg.close(); toast('Connected'); render(); }
+        catch (e) { state.cfg = old; toast(e.message); }
+      } }, 'Connect'),
+      h('button', { class: 'btn', onclick: () => dlg.close() }, 'Cancel')));
+  dlg.showModal();
+}
+
+function viewUpload() {
+  const input = h('input', { type: 'file', multiple: true, accept: AUDIO_EXTS.map((e) => `.${e}`).join(','), hidden: true, onchange: (e) => { addFiles(e.target.files); e.target.value = ''; } });
+  const drop = h('div', { class: 'drop', onclick: () => input.click() },
+    h('b', null, 'Drop music files here'), h('div', null, 'or click to choose. mp3, m4a, flac, ogg, wav…'), input);
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
+
+  const ready = state.queue.filter((q) => q.status === 'ready').length;
+  const label = { reading: 'Reading…', ready: 'Ready', dup: 'Duplicate', uploading: 'Uploading…', done: 'Published', error: 'Failed' };
+  const cls = { ready: 'ok', done: 'ok', dup: 'warn', error: 'bad' };
+  return h('div', null,
+    h('h1', null, 'Upload music'),
+    h('p', { class: 'sub' }, 'Artist, album, year and cover are read from each file automatically.'),
+    drop,
+    state.queue.length ? h('div', { class: 'card mt' },
+      state.queue.map((q) => h('div', { class: 'item' },
+        h('div', { class: 'cov', style: q.meta?.cover ? { backgroundImage: `url("${URL.createObjectURL(new Blob([q.meta.cover.bytes], { type: q.meta.cover.mime }))}")` } : {} }),
+        h('div', { class: 'grow' },
+          h('div', { class: 't' }, q.meta?.title || q.file.name),
+          h('div', { class: 'm' }, q.meta ? `${q.meta.artist}${q.meta.album ? ' · ' + q.meta.album : ''} · ${fmtDur(q.meta.durationSec)} · ${fmtSize(q.file.size)}` : fmtSize(q.file.size)),
+          q.note ? h('div', { class: 'm' }, q.note) : null),
+        h('span', { class: `tag ${cls[q.status] || ''}` }, label[q.status]))),
+      h('div', { class: 'row mt' },
+        h('button', { class: 'btn primary', disabled: !ready || state.publishing || !signedIn(), onclick: publish },
+          state.publishing ? 'Publishing…' : `Publish ${ready} song${ready === 1 ? '' : 's'}`),
+        h('button', { class: 'btn', disabled: state.publishing, onclick: () => { state.queue = []; render(); } }, 'Clear'),
+        !signedIn() ? h('span', { class: 'm' }, 'Connect your bucket first.') : null)) : null);
+}
+
+function viewSongs() {
+  const q = state.filter.toLowerCase();
+  const list = state.songs.filter((s) => !q || `${s.title} ${s.artist} ${s.album}`.toLowerCase().includes(q));
+  const search = h('input', { type: 'search', placeholder: 'Search songs, artists, albums', value: state.filter, oninput: (e) => { state.filter = e.target.value; render(); $('#main input[type=search]').focus(); } });
+  return h('div', null,
+    h('h1', null, 'Songs'), h('p', { class: 'sub' }, `${state.songs.length} in the library`), search,
+    h('div', { class: 'card mt' },
+      list.length ? list.map((s) => h('div', { class: 'item' },
+        h('div', { class: 'cov', style: coverStyle(s.cover) }),
+        h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, `${s.artist}${s.album ? ' · ' + s.album : ''} · ${fmtDur(s.durationSec)} · ${fmtSize(s.size)}`)),
+        h('button', { class: 'btn', disabled: !signedIn(), onclick: () => editDialog(s) }, 'Edit'),
+        h('button', { class: 'btn danger', disabled: !signedIn(), onclick: () => removeSong(s) }, 'Delete')))
+        : h('div', { class: 'm' }, 'No songs yet.')));
+}
+
+function viewArtists() {
+  const groups = new Map();
+  for (const s of state.songs) {
+    const k = nameKey(s.artist);
+    if (!groups.has(k)) groups.set(k, { name: s.artist, songs: [] });
+    groups.get(k).songs.push(s);
+  }
+  const arr = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return h('div', null,
+    h('h1', null, 'Artists'), h('p', { class: 'sub' }, `${arr.length} artist${arr.length === 1 ? '' : 's'}, grouped automatically from the song tags`),
+    h('div', { class: 'grid' }, arr.map((a) => h('div', { class: 'artist', onclick: () => { state.filter = a.name; setView('songs'); } },
+      h('div', { class: 'cov lg', style: coverStyle(a.songs.find((s) => s.cover)?.cover) }),
+      h('div', { class: 't' }, a.name), h('div', { class: 'm' }, `${a.songs.length} song${a.songs.length === 1 ? '' : 's'}`)))));
+}
+
+function editDialog(s) {
+  const dlg = $('#dlg');
+  const f = { title: h('input', { type: 'text', value: s.title }), artist: h('input', { type: 'text', value: s.artist }), album: h('input', { type: 'text', value: s.album || '' }) };
+  dlg.replaceChildren(h('h2', null, 'Edit song'),
+    h('label', null, 'Title'), f.title, h('label', null, 'Artist'), f.artist, h('label', null, 'Album'), f.album,
+    h('div', { class: 'row mt' },
+      h('button', { class: 'btn primary', onclick: async () => {
+        try {
+          const v = { title: clean(f.title.value), artist: primaryName(f.artist.value) || 'Unknown Artist', album: clean(f.album.value) };
+          if (!v.title) return;
+          await save({ mutate: (j) => { const x = j.songs.find((o) => o.id === s.id); if (x) Object.assign(x, v); return j; } });
+          dlg.close(); toast('Saved'); render();
+        } catch (e) { toast(e.message); }
+      } }, 'Save'),
+      h('button', { class: 'btn', onclick: () => dlg.close() }, 'Cancel')));
+  dlg.showModal();
+}
+
+async function removeSong(s) {
+  if (!confirm(`Delete "${s.title}"? It disappears from the app within 30 seconds.`)) return;
+  try {
+    const keepCover = s.cover && state.songs.some((o) => o.id !== s.id && o.cover === s.cover);
+    await save({
+      remove: [s.file, ...(s.cover && !keepCover ? [s.cover] : [])],
+      mutate: (j) => { j.songs = j.songs.filter((o) => o.id !== s.id); return j; },
+    });
+    toast('Deleted'); render();
+  } catch (e) { toast(e.message); }
+}
+
+// ------------------------------------------------------------------ shell
+function setView(v) { state.view = v; render(); }
+
+function render() {
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.view));
+  const acct = $('#acct');
+  acct.textContent = signedIn() ? 'Disconnect' : 'Connect';
+  acct.onclick = () => { if (signedIn()) { state.cfg = {}; store.set('kn_r2', ''); state.songs = []; render(); } else loginDialog(); };
+  const view = { upload: viewUpload, songs: viewSongs, artists: viewArtists }[state.view]();
+  const keep = document.activeElement?.type === 'search' ? document.activeElement.selectionStart : null;
+  $('#main').replaceChildren(...[
+    !signedIn() ? h('div', { class: 'card' }, 'Not connected. ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); loginDialog(); } }, 'Connect your R2 bucket'), ' to upload, edit or delete songs.') : null,
+    view].filter(Boolean));
+  if (keep != null) { const i = $('#main input[type=search]'); i?.focus(); i?.setSelectionRange(keep, keep); }
+}
+
+document.querySelectorAll('#nav button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.v)));
+window.addEventListener('beforeunload', (e) => { if (state.publishing) e.preventDefault(); });
+await loadSongs();
+render();
