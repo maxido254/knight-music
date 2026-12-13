@@ -42,6 +42,18 @@ export function primaryName(s) {
   return clean(s).replace(/\s+(feat\.?|ft\.?|featuring)\s+.*$/i, '').replace(/\s*[\(\[]\s*(feat\.?|ft\.?|featuring)\s+.*$/i, '').trim();
 }
 
+/** "A feat. B", "A x B", "A; B" -> ["A","B"]. Commas only split when the person typed the list themselves. */
+export function parseCredit(str, comma = false) {
+  const sep = comma ? /\s*(?:;|\/|,|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+|\s+x\s+|×)\s*/i : /\s*(?:;|\/|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+|\s+x\s+|×)\s*/i;
+  const out = [], seen = new Set();
+  for (const part of clean(str).replace(/[\(\[]\s*(feat\.?|ft\.?|featuring)\s+/gi, ' feat. ').replace(/[\)\]]\s*$/, '').split(sep)) {
+    const n = clean(part);
+    if (n && !seen.has(nameKey(n))) { seen.add(nameKey(n)); out.push(n); }
+  }
+  return out;
+}
+const artistsOf = (s) => (s.artists && s.artists.length ? s.artists : [s.artist]);
+
 // ------------------------------------------------------------------ state
 function loadCfg() { try { return JSON.parse(store.get('kn_r2') || '{}'); } catch { return {}; } }
 const state = {
@@ -120,8 +132,16 @@ async function readTags(file) {
   try { md = await parseBlob(file, { duration: true }); } catch {}
   const c = md?.common || {};
   const guess = fromFilename(file.name);
-  const artistRaw = clean(c.albumartist) || clean(c.artists?.[0]) || clean(c.artist) || guess.artist;
-  const artist = primaryName(artistRaw) || 'Unknown Artist';
+  const names = [];
+  const add = (n) => { for (const p of parseCredit(n)) if (!names.some((x) => nameKey(x) === nameKey(p))) names.push(p); };
+  (c.artists || []).forEach(add);
+  if (!names.length) add(clean(c.artist));
+  if (!names.length) add(guess.artist);
+  const albumArtist = primaryName(clean(c.albumartist));
+  if (albumArtist && !names.some((x) => nameKey(x) === nameKey(albumArtist))) names.unshift(albumArtist);
+  if (!names.length) names.push('Unknown Artist');
+  const artist = names[0];
+  const credit = clean(c.artist) || names.join(', ');
   let cover = null;
   const pic = md ? selectCover(c.picture) : null;
   if (pic?.data?.length) {
@@ -131,7 +151,7 @@ async function readTags(file) {
   }
   return {
     title: clean(c.title) || guess.title || file.name,
-    artist,
+    artist, artists: names, credit: names.length > 1 ? names.join(', ') : artist,
     album: clean(c.album),
     year: c.year || null,
     genre: clean(c.genre?.[0], 60),
@@ -229,7 +249,7 @@ async function publish() {
         cover = `covers/${hash}.${m.cover.ext}`;
         if (!coverSeen.has(cover)) { add.push({ key: cover, body: new Blob([m.cover.bytes], { type: m.cover.mime }), type: m.cover.mime }); coverSeen.add(cover); }
       }
-      const song = { id: q.id, title: m.title, artist: m.artist, album: m.album, year: m.year, genre: m.genre,
+      const song = { id: q.id, title: m.title, artist: m.artist, artists: m.artists, credit: m.credit, album: m.album, year: m.year, genre: m.genre,
         durationSec: m.durationSec || q.out.durationSec, size: q.out.blob.size, format: ext, file, cover, addedAt: Date.now() };
       await save({ add, mutate: (j) => { if (!j.songs.some((s) => s.id === song.id)) j.songs.unshift(song); return j; } });
       q.status = 'done';
@@ -297,7 +317,7 @@ function viewUpload() {
         h('div', { class: 'cov', style: q.meta?.cover ? { backgroundImage: `url("${URL.createObjectURL(new Blob([q.meta.cover.bytes], { type: q.meta.cover.mime }))}")` } : {} }),
         h('div', { class: 'grow' },
           h('div', { class: 't' }, q.meta?.title || q.file.name),
-          h('div', { class: 'm' }, q.meta ? `${q.meta.artist}${q.meta.album ? ' · ' + q.meta.album : ''} · ${fmtDur(q.meta.durationSec)} · ${fmtSize((q.out?.blob || q.file).size)}` : fmtSize(q.file.size)),
+          h('div', { class: 'm' }, q.meta ? `${q.meta.credit}${q.meta.album ? ' · ' + q.meta.album : ''} · ${fmtDur(q.meta.durationSec)} · ${fmtSize((q.out?.blob || q.file).size)}` : fmtSize(q.file.size)),
           q.note ? h('div', { class: 'm' }, q.note) : null),
         q.status === 'ready' ? h('button', { class: 'btn', onclick: () => changeQueueCover(q) }, q.customCover ? 'Cover ✓' : 'Change cover') : null,
         h('span', { class: `tag ${cls[q.status] || ''}` }, label[q.status]))),
@@ -310,7 +330,7 @@ function viewUpload() {
 
 function viewSongs() {
   const q = state.filter.toLowerCase();
-  const list = state.songs.filter((s) => !q || `${s.title} ${s.artist} ${s.album}`.toLowerCase().includes(q));
+  const list = state.songs.filter((s) => !q || `${s.title} ${s.credit || ''} ${artistsOf(s).join(' ')} ${s.album}`.toLowerCase().includes(q));
   const search = h('input', { type: 'search', placeholder: 'Search songs, artists, albums', value: state.filter, oninput: (e) => { state.filter = e.target.value; render(); $('#main input[type=search]').focus(); } });
   return h('div', null,
     h('h1', null, 'Songs'), h('p', { class: 'sub' }, `${state.songs.length} in the library`), search,
@@ -318,7 +338,7 @@ function viewSongs() {
       list.length ? list.map((s) => h('div', { class: 'item' },
         h('div', { class: 'cov', style: coverStyle(s.cover) }),
         h('button', { class: 'btn play', title: 'Play', onclick: () => playSong(s, list) }, '▶'),
-        h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, `${s.artist}${s.album ? ' · ' + s.album : ''} · ${fmtDur(s.durationSec)} · ${fmtSize(s.size)}`),
+        h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, `${s.credit || s.artist}${s.album ? ' · ' + s.album : ''} · ${fmtDur(s.durationSec)} · ${fmtSize(s.size)}`),
           h('div', { class: 'm' }, `Added ${fmtDate(s.addedAt)}${s.year ? ' · Released ' + s.year : ''}`)),
         h('button', { class: 'btn', disabled: !signedIn(), onclick: () => editDialog(s) }, 'Edit'),
         h('button', { class: 'btn danger', disabled: !signedIn(), onclick: () => removeSong(s) }, 'Delete')))
@@ -328,9 +348,11 @@ function viewSongs() {
 function viewArtists() {
   const groups = new Map();
   for (const s of state.songs) {
-    const k = nameKey(s.artist);
-    if (!groups.has(k)) groups.set(k, { name: s.artist, songs: [] });
-    groups.get(k).songs.push(s);
+    for (const name of artistsOf(s)) {
+      const k = nameKey(name);
+      if (!groups.has(k)) groups.set(k, { name, songs: [] });
+      groups.get(k).songs.push(s);
+    }
   }
   const arr = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
   return h('div', null,
@@ -342,7 +364,7 @@ function viewArtists() {
 
 function editDialog(s) {
   const dlg = $('#dlg');
-  const f = { title: h('input', { type: 'text', value: s.title }), artist: h('input', { type: 'text', value: s.artist }), album: h('input', { type: 'text', value: s.album || '' }) };
+  const f = { title: h('input', { type: 'text', value: s.title }), artist: h('input', { type: 'text', value: s.credit || s.artist, placeholder: 'Artist, Other artist' }), album: h('input', { type: 'text', value: s.album || '' }) };
   let newCover = null; // { bytes }
   const preview = h('div', { class: 'cov xl', style: coverStyle(s.cover) });
   dlg.replaceChildren(h('h2', null, 'Edit song'),
@@ -355,11 +377,13 @@ function editDialog(s) {
           catch { toast('Could not read that picture'); }
         } }, 'Choose thumbnail'),
         h('div', { class: 'm mt' }, `Added ${fmtDate(s.addedAt)}${s.year ? ' · Released ' + s.year : ''}`))),
-    h('label', null, 'Title'), f.title, h('label', null, 'Artist'), f.artist, h('label', null, 'Album'), f.album,
+    h('label', null, 'Title'), f.title, h('label', null, 'Artists (separate with commas)'), f.artist, h('label', null, 'Album'), f.album,
     h('div', { class: 'row mt' },
       h('button', { class: 'btn primary', onclick: async () => {
         try {
-          const v = { title: clean(f.title.value), artist: primaryName(f.artist.value) || 'Unknown Artist', album: clean(f.album.value) };
+          const names = parseCredit(f.artist.value, true);
+          if (!names.length) names.push('Unknown Artist');
+          const v = { title: clean(f.title.value), artist: names[0], artists: names, credit: names.join(', '), album: clean(f.album.value) };
           if (!v.title) return;
           const add = [], remove = [];
           if (newCover) {
@@ -416,7 +440,7 @@ function renderBar() {
   bar.replaceChildren(
     h('div', { class: 'np' },
       h('div', { class: 'cov lg2', style: coverStyle(s.cover) }),
-      h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, s.artist))),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, s.credit || s.artist))),
     h('div', { class: 'mid' },
       h('div', { class: 'ctl' },
         h('button', { class: `pb${player.shuffle ? ' on' : ''}`, title: 'Shuffle', onclick: () => { player.shuffle = !player.shuffle; renderBar(); } }, ico('⤮')),
