@@ -30,6 +30,7 @@ function toast(msg) {
 }
 const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const fmtDate = (t) => (t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export function nameKey(s) {
@@ -192,6 +193,22 @@ async function addFiles(files) {
   }
 }
 
+function pickImage() {
+  return new Promise((res) => {
+    const i = h('input', { type: 'file', accept: 'image/*' });
+    i.onchange = () => res(i.files[0] || null);
+    i.addEventListener('cancel', () => res(null));
+    i.click();
+  });
+}
+
+async function changeQueueCover(q) {
+  const f = await pickImage();
+  if (!f) return;
+  try { q.meta.cover = { bytes: await shrinkImage(f), ext: 'jpg', mime: 'image/jpeg' }; q.customCover = true; render(); }
+  catch { toast('Could not read that picture'); }
+}
+
 async function publish() {
   const ready = state.queue.filter((q) => q.status === 'ready');
   if (!ready.length || state.publishing) return;
@@ -282,6 +299,7 @@ function viewUpload() {
           h('div', { class: 't' }, q.meta?.title || q.file.name),
           h('div', { class: 'm' }, q.meta ? `${q.meta.artist}${q.meta.album ? ' · ' + q.meta.album : ''} · ${fmtDur(q.meta.durationSec)} · ${fmtSize((q.out?.blob || q.file).size)}` : fmtSize(q.file.size)),
           q.note ? h('div', { class: 'm' }, q.note) : null),
+        q.status === 'ready' ? h('button', { class: 'btn', onclick: () => changeQueueCover(q) }, q.customCover ? 'Cover ✓' : 'Change cover') : null,
         h('span', { class: `tag ${cls[q.status] || ''}` }, label[q.status]))),
       h('div', { class: 'row mt' },
         h('button', { class: 'btn primary', disabled: !ready || state.publishing || !signedIn(), onclick: publish },
@@ -299,7 +317,9 @@ function viewSongs() {
     h('div', { class: 'card mt' },
       list.length ? list.map((s) => h('div', { class: 'item' },
         h('div', { class: 'cov', style: coverStyle(s.cover) }),
-        h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, `${s.artist}${s.album ? ' · ' + s.album : ''} · ${fmtDur(s.durationSec)} · ${fmtSize(s.size)}`)),
+        h('button', { class: 'btn play', title: 'Play', onclick: () => playSong(s, list) }, '▶'),
+        h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, `${s.artist}${s.album ? ' · ' + s.album : ''} · ${fmtDur(s.durationSec)} · ${fmtSize(s.size)}`),
+          h('div', { class: 'm' }, `Added ${fmtDate(s.addedAt)}${s.year ? ' · Released ' + s.year : ''}`)),
         h('button', { class: 'btn', disabled: !signedIn(), onclick: () => editDialog(s) }, 'Edit'),
         h('button', { class: 'btn danger', disabled: !signedIn(), onclick: () => removeSong(s) }, 'Delete')))
         : h('div', { class: 'm' }, 'No songs yet.')));
@@ -323,19 +343,95 @@ function viewArtists() {
 function editDialog(s) {
   const dlg = $('#dlg');
   const f = { title: h('input', { type: 'text', value: s.title }), artist: h('input', { type: 'text', value: s.artist }), album: h('input', { type: 'text', value: s.album || '' }) };
+  let newCover = null; // { bytes }
+  const preview = h('div', { class: 'cov xl', style: coverStyle(s.cover) });
   dlg.replaceChildren(h('h2', null, 'Edit song'),
+    h('div', { class: 'row' }, preview,
+      h('div', null,
+        h('button', { class: 'btn', onclick: async () => {
+          const file = await pickImage();
+          if (!file) return;
+          try { newCover = await shrinkImage(file); preview.style.backgroundImage = `url("${URL.createObjectURL(new Blob([newCover], { type: 'image/jpeg' }))}")`; }
+          catch { toast('Could not read that picture'); }
+        } }, 'Choose thumbnail'),
+        h('div', { class: 'm mt' }, `Added ${fmtDate(s.addedAt)}${s.year ? ' · Released ' + s.year : ''}`))),
     h('label', null, 'Title'), f.title, h('label', null, 'Artist'), f.artist, h('label', null, 'Album'), f.album,
     h('div', { class: 'row mt' },
       h('button', { class: 'btn primary', onclick: async () => {
         try {
           const v = { title: clean(f.title.value), artist: primaryName(f.artist.value) || 'Unknown Artist', album: clean(f.album.value) };
           if (!v.title) return;
-          await save({ mutate: (j) => { const x = j.songs.find((o) => o.id === s.id); if (x) Object.assign(x, v); return j; } });
+          const add = [], remove = [];
+          if (newCover) {
+            const hash = hex(await crypto.subtle.digest('SHA-1', newCover)).slice(0, 20);
+            v.cover = `covers/${hash}.jpg`;
+            add.push({ key: v.cover, body: new Blob([newCover], { type: 'image/jpeg' }), type: 'image/jpeg' });
+            if (s.cover && s.cover !== v.cover && !state.songs.some((o) => o.id !== s.id && o.cover === s.cover)) remove.push(s.cover);
+          }
+          await save({ add, remove, mutate: (j) => { const x = j.songs.find((o) => o.id === s.id); if (x) Object.assign(x, v); return j; } });
           dlg.close(); toast('Saved'); render();
         } catch (e) { toast(e.message); }
       } }, 'Save'),
       h('button', { class: 'btn', onclick: () => dlg.close() }, 'Cancel')));
   dlg.showModal();
+}
+
+// ------------------------------------------------------------------ player (bottom bar, like Spotify)
+const audio = new Audio();
+const player = { list: [], index: -1, shuffle: false, repeat: false };
+function playSong(song, list) {
+  player.list = list.slice();
+  player.index = player.list.findIndex((x) => x.id === song.id);
+  loadCurrent();
+}
+function loadCurrent() {
+  const s = player.list[player.index];
+  if (!s) return;
+  audio.src = pub(s.file);
+  audio.play().catch(() => toast('Could not play this song'));
+  renderBar();
+}
+function step(d) {
+  if (!player.list.length) return;
+  player.index = player.shuffle ? Math.floor(Math.random() * player.list.length) : (player.index + d + player.list.length) % player.list.length;
+  loadCurrent();
+}
+audio.addEventListener('ended', () => { if (player.repeat) { audio.currentTime = 0; audio.play(); } else step(1); });
+audio.addEventListener('play', renderBar);
+audio.addEventListener('pause', renderBar);
+audio.addEventListener('timeupdate', () => {
+  const seek = $('#seek'); if (!seek || seek.dataset.drag) return;
+  seek.value = audio.duration ? (audio.currentTime / audio.duration) * 1000 : 0;
+  $('#tcur').textContent = fmtDur(audio.currentTime || 0);
+  $('#tdur').textContent = fmtDur(audio.duration || 0);
+});
+
+function renderBar() {
+  const bar = $('#player');
+  const s = player.list[player.index];
+  if (!s) { bar.hidden = true; return; }
+  bar.hidden = false;
+  document.body.classList.add('has-player');
+  const ico = (t) => h('span', { class: 'ico' }, t);
+  bar.replaceChildren(
+    h('div', { class: 'np' },
+      h('div', { class: 'cov lg2', style: coverStyle(s.cover) }),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, s.artist))),
+    h('div', { class: 'mid' },
+      h('div', { class: 'ctl' },
+        h('button', { class: `pb${player.shuffle ? ' on' : ''}`, title: 'Shuffle', onclick: () => { player.shuffle = !player.shuffle; renderBar(); } }, ico('⤮')),
+        h('button', { class: 'pb', title: 'Previous', onclick: () => step(-1) }, ico('⏮')),
+        h('button', { class: 'pb big', title: audio.paused ? 'Play' : 'Pause', onclick: () => (audio.paused ? audio.play() : audio.pause()) }, ico(audio.paused ? '▶' : '⏸')),
+        h('button', { class: 'pb', title: 'Next', onclick: () => step(1) }, ico('⏭')),
+        h('button', { class: `pb${player.repeat ? ' on' : ''}`, title: 'Repeat', onclick: () => { player.repeat = !player.repeat; renderBar(); } }, ico('⟲'))),
+      h('div', { class: 'seekrow' },
+        h('span', { class: 'm', id: 'tcur' }, fmtDur(audio.currentTime || 0)),
+        h('input', { type: 'range', id: 'seek', min: 0, max: 1000, value: audio.duration ? (audio.currentTime / audio.duration) * 1000 : 0,
+          oninput: (e) => { e.target.dataset.drag = '1'; $('#tcur').textContent = fmtDur((e.target.value / 1000) * (audio.duration || 0)); },
+          onchange: (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; delete e.target.dataset.drag; } }),
+        h('span', { class: 'm', id: 'tdur' }, fmtDur(audio.duration || s.durationSec || 0)))),
+    h('div', { class: 'vol' }, ico('🔊'),
+      h('input', { type: 'range', min: 0, max: 100, value: Math.round(audio.volume * 100), oninput: (e) => { audio.volume = e.target.value / 100; } })));
 }
 
 async function removeSong(s) {
