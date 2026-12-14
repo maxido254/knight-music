@@ -1,8 +1,8 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=12';
-import { GENRES, songGenre } from './genres.js?v=12';
-import { findArtistPicture, fetchImage } from './finder.js?v=12';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=12';
+import { signRequest } from './sigv4.js?v=13';
+import { GENRES, songGenre } from './genres.js?v=13';
+import { findArtistPicture, fetchImage } from './finder.js?v=13';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=13';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -551,7 +551,7 @@ function viewApp() {
       h('label', null, 'Lowest version allowed'), f.min,
       h('label', null, 'Message'), f.msg,
       h('div', { class: 'row mt' }, save1), note),
-    h('div', { class: 'm mt' }, 'Type the version like it shows in the app, for example 1.0.0.0.2. Older apps show "Update needed" and stop working. Leave it empty to allow everyone.'));
+    h('div', { class: 'm mt' }, 'Type the version like it shows in the app, for example 1.0.0.0.2. Older apps lose the music (Music and Downloads tabs show "Update needed") but still work as a media player. Leave it empty to allow everyone.'));
 }
 
 function viewArtists() {
