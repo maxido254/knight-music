@@ -1,7 +1,8 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=9';
-import { findArtistPicture, fetchImage } from './finder.js?v=9';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=9';
+import { signRequest } from './sigv4.js?v=10';
+import { GENRES, songGenre } from './genres.js?v=10';
+import { findArtistPicture, fetchImage } from './finder.js?v=10';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=10';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -154,7 +155,8 @@ function renderUsage() {
   el.hidden = false;
   const pct = Math.min(100, (state.used / LIMIT) * 100);
   el.classList.toggle('warn', pct > 90);
-  $('#usage-text').textContent = `Storage: ${fmtSize(state.used)} of 10 GB`;
+  const artists = new Set(state.songs.flatMap((x) => artistsOf(x).map(nameKey))).size;
+  $('#usage-text').textContent = `${state.songs.length} songs · ${artists} artists · Storage: ${fmtSize(state.used)} of 10 GB`;
   $('#usage-bar').style.width = `${pct}%`;
 }
 
@@ -427,7 +429,7 @@ function viewSongs() {
         h('div', { class: 'cov', style: coverStyle(s.cover) }),
         h('button', { class: 'btn play', title: 'Play', onclick: () => playSong(s, list) }, '▶'),
         h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, `${s.credit || s.artist}${s.album ? ' · ' + s.album : ''} · ${fmtDur(s.durationSec)} · ${fmtSize(s.size)}`),
-          h('div', { class: 'm' }, `Added ${fmtDate(s.addedAt)}${s.addedBy ? ' by ' + s.addedBy : ''}${s.year ? ' · Released ' + s.year : ''}`)),
+          h('div', { class: 'm' }, `Added ${fmtDate(s.addedAt)}${s.addedBy ? ' by ' + s.addedBy : ''}${s.year ? ' · Released ' + s.year : ''}${songGenre(s) ? ' · ' + songGenre(s) : ''}`)),
         h('button', { class: 'btn', disabled: !signedIn(), onclick: () => editDialog(s) }, 'Edit'),
         h('button', { class: 'btn danger', disabled: !signedIn(), onclick: () => removeSong(s) }, 'Delete')))
         : h('div', { class: 'm' }, 'No songs yet.')));
@@ -517,6 +519,41 @@ async function findPicturesDialog(only) {
   if (!cancelled) status.textContent = found.length ? `${found.length} found${missing ? `, ${missing} not found` : ''}. Untick any that look wrong.` : 'Nothing found. Set pictures yourself with Change picture.';
 }
 
+function viewApp() {
+  const f = {
+    min: h('input', { type: 'number', min: 0, step: 1, value: 0, disabled: true }),
+    url: h('input', { type: 'text', placeholder: 'Where people can get the new version', disabled: true }),
+    msg: h('input', { type: 'text', placeholder: 'Optional message', disabled: true }),
+  };
+  const save1 = h('button', { class: 'btn primary', disabled: true }, 'Save');
+  const note = h('div', { class: 'm mt' }, signedIn() ? 'Loading…' : 'Connect your bucket first.');
+  if (signedIn()) {
+    s3('GET', 'app.json').then(async (r) => {
+      const j = r.status === 404 ? {} : JSON.parse(await r.text());
+      f.min.value = j.minVersion || 0; f.url.value = j.updateUrl || ''; f.msg.value = j.message || '';
+      for (const x of Object.values(f)) x.disabled = false;
+      save1.disabled = false;
+      note.textContent = j.minVersion ? `Versions below ${j.minVersion} are switched off.` : 'All versions are allowed.';
+    }).catch((e) => { note.textContent = e.message; });
+  }
+  save1.onclick = async () => {
+    try {
+      const body = { minVersion: Math.max(0, Math.floor(Number(f.min.value) || 0)), updateUrl: clean(f.url.value, 500), message: clean(f.msg.value, 200) };
+      await s3('PUT', 'app.json', { body: JSON.stringify(body), type: 'application/json', cache: 'no-cache' });
+      note.textContent = body.minVersion ? `Versions below ${body.minVersion} are switched off.` : 'All versions are allowed.';
+      toast('Saved');
+    } catch (e) { toast(e.message); }
+  };
+  return h('div', null,
+    h('h1', null, 'App updates'),
+    h('div', { class: 'card' },
+      h('label', null, 'Lowest version number allowed'), f.min,
+      h('label', null, 'Download link for the new version'), f.url,
+      h('label', null, 'Message'), f.msg,
+      h('div', { class: 'row mt' }, save1), note),
+    h('div', { class: 'm mt' }, 'The version number is the build number: the first app is 1, this one is 2, the next is 3. Apps below the number show "Update needed" and stop working. Set 0 to allow everyone.'));
+}
+
 function viewArtists() {
   const groups = new Map();
   for (const s of state.songs) {
@@ -544,7 +581,8 @@ function viewArtists() {
 
 function editDialog(s) {
   const dlg = $('#dlg');
-  const f = { title: h('input', { type: 'text', value: s.title }), artist: h('input', { type: 'text', value: s.credit || s.artist, placeholder: 'Artist, Other artist' }), album: h('input', { type: 'text', value: s.album || '' }) };
+  const f = { title: h('input', { type: 'text', value: s.title }), artist: h('input', { type: 'text', value: s.credit || s.artist, placeholder: 'Artist, Other artist' }), album: h('input', { type: 'text', value: s.album || '' }),
+    genre: h('select', null, h('option', { value: '' }, `Automatic${songGenre({ ...s, category: '' }) ? ' (' + songGenre({ ...s, category: '' }) + ')' : ''}`), ...GENRES.map((g) => h('option', { value: g, selected: g === s.category }, g))) };
   let newCover = null; // { bytes }
   const preview = h('div', { class: 'cov xl', style: coverStyle(s.cover) });
   dlg.replaceChildren(h('h2', null, 'Edit song'),
@@ -557,12 +595,12 @@ function editDialog(s) {
           catch { toast('Could not read that picture'); }
         } }, 'Choose thumbnail'),
         h('div', { class: 'm mt' }, `Added ${fmtDate(s.addedAt)}${s.year ? ' · Released ' + s.year : ''}`))),
-    h('label', null, 'Title'), f.title, h('label', null, 'Artists (separate with commas)'), f.artist, h('label', null, 'Album'), f.album,
+    h('label', null, 'Title'), f.title, h('label', null, 'Artists (separate with commas)'), f.artist, h('label', null, 'Album'), f.album, h('label', null, 'Genre'), f.genre,
     h('div', { class: 'row mt' },
       h('button', { class: 'btn primary', onclick: async () => {
         try {
           const names = canonNames(parseCredit(f.artist.value, true), state.songs.filter((o) => o.id !== s.id));
-          const v = { title: clean(f.title.value), artist: names[0], artists: names, credit: names.join(', '), album: clean(f.album.value) };
+          const v = { title: clean(f.title.value), artist: names[0], artists: names, credit: names.join(', '), album: clean(f.album.value), category: f.genre.value };
           if (!v.title) return;
           const add = [], remove = [];
           if (newCover) {
@@ -571,7 +609,7 @@ function editDialog(s) {
             add.push({ key: v.cover, body: new Blob([newCover], { type: 'image/jpeg' }), type: 'image/jpeg' });
             if (s.cover && s.cover !== v.cover && !state.songs.some((o) => o.id !== s.id && o.cover === s.cover) && !Object.values(state.images).includes(s.cover)) remove.push(s.cover);
           }
-          await save({ add, remove, mutate: (j) => { const x = j.songs.find((o) => o.id === s.id); if (x) Object.assign(x, v); return j; } });
+          await save({ add, remove, mutate: (j) => { const x = j.songs.find((o) => o.id === s.id); if (x) { Object.assign(x, v); if (!v.category) delete x.category; } return j; } });
           dlg.close(); toast('Saved'); render();
         } catch (e) { toast(e.message); }
       } }, 'Save'),
@@ -656,12 +694,13 @@ function render() {
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.view));
   const acct = $('#acct');
   acct.textContent = signedIn() ? 'Disconnect' : 'Connect';
+  renderUsage();
   const wl = $('#welcome');
   wl.textContent = !signedIn() ? '' : state.cfg.name ? `Welcome, admin ${state.cfg.name}` : 'Add your name';
   wl.onclick = signedIn() && !state.cfg.name ? loginDialog : null;
   wl.style.cursor = wl.onclick ? 'pointer' : '';
   acct.onclick = () => { if (signedIn()) { state.used = null; renderUsage(); state.cfg = {}; store.set('kn_r2', ''); state.songs = []; render(); } else loginDialog(); };
-  const view = { upload: viewUpload, songs: viewSongs, artists: viewArtists }[state.view]();
+  const view = { upload: viewUpload, songs: viewSongs, artists: viewArtists, app: viewApp }[state.view]();
   const keep = document.activeElement?.type === 'search' ? document.activeElement.selectionStart : null;
   $('#main').replaceChildren(...[
     !signedIn() ? h('div', { class: 'card' }, 'Not connected. ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); loginDialog(); } }, 'Connect your R2 bucket'), ' to upload, edit or delete songs.') : null,
