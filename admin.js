@@ -1,7 +1,7 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=5';
-import { findArtistPicture, fetchImage } from './finder.js?v=5';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=5';
+import { signRequest } from './sigv4.js?v=6';
+import { findArtistPicture, fetchImage } from './finder.js?v=6';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=6';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -517,7 +517,7 @@ function viewArtists() {
   }
   const arr = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
   return h('div', null,
-    h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'Artists'), h('button', { class: 'btn', disabled: !signedIn(), onclick: () => findPicturesDialog() }, 'Find all missing')),
+    h('h1', null, 'Artists'),
     h('div', { class: 'grid' }, arr.map((a) => {
       const own = state.images[nameKey(a.name)];
       return h('div', { class: 'artist' },
