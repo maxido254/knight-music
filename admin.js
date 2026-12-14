@@ -1,7 +1,7 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=6';
-import { findArtistPicture, fetchImage } from './finder.js?v=6';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=6';
+import { signRequest } from './sigv4.js?v=7';
+import { findArtistPicture, fetchImage } from './finder.js?v=7';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=7';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -320,7 +320,7 @@ async function publish() {
         if (!coverSeen.has(cover)) { add.push({ key: cover, body: new Blob([m.cover.bytes], { type: m.cover.mime }), type: m.cover.mime }); coverSeen.add(cover); }
       }
       const song = { id: q.id, title: m.title, artist: m.artist, artists: m.artists, credit: m.credit, album: m.album, year: m.year, genre: m.genre,
-        durationSec: m.durationSec || q.out.durationSec, size: q.out.blob.size, format: ext, file, cover, addedAt: Date.now() };
+        durationSec: m.durationSec || q.out.durationSec, size: q.out.blob.size, format: ext, file, cover, addedAt: Date.now(), addedBy: state.cfg.name || '' };
       await save({ add, mutate: (j) => { if (!j.songs.some((s) => s.id === song.id)) j.songs.unshift(song); return j; } });
       q.status = 'done';
       done++;
@@ -342,7 +342,7 @@ function loginDialog() {
   const dlg = $('#dlg');
   const c = state.cfg;
   const field = (k, label, type = 'text', ph = '') => { const i = h('input', { type, value: c[k] || '', placeholder: ph }); return [h('label', null, label), i, i]; };
-  const f = { account: field('account', 'Cloudflare Account ID', 'text', '32 letters and digits'), bucket: field('bucket', 'Bucket name', 'text', 'knight-music'),
+  const f = { name: field('name', 'Your name', 'text', 'e.g. Shii'), account: field('account', 'Cloudflare Account ID', 'text', '32 letters and digits'), bucket: field('bucket', 'Bucket name', 'text', 'knight-music'),
     accessKey: field('accessKey', 'Access Key ID', 'text'), secretKey: field('secretKey', 'Secret Access Key', 'password'),
     publicUrl: field('publicUrl', 'Public bucket URL', 'text', 'https://pub-xxxxxxxx.r2.dev') };
   dlg.replaceChildren(
@@ -351,6 +351,8 @@ function loginDialog() {
     h('div', { class: 'row mt' },
       h('button', { class: 'btn primary', onclick: async () => {
         const next = {}; for (const [k, x] of Object.entries(f)) next[k] = x[2].value.trim();
+        next.name = clean(next.name, 40);
+        if (!next.name) { toast('Type your name'); return; }
         next.publicUrl = next.publicUrl.replace(/\/+$/, '');
         if (next.publicUrl && !/^https?:\/\//.test(next.publicUrl)) next.publicUrl = 'https://' + next.publicUrl;
         const old = state.cfg; state.cfg = next;
@@ -416,7 +418,7 @@ function viewSongs() {
         h('div', { class: 'cov', style: coverStyle(s.cover) }),
         h('button', { class: 'btn play', title: 'Play', onclick: () => playSong(s, list) }, '▶'),
         h('div', { class: 'grow' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, `${s.credit || s.artist}${s.album ? ' · ' + s.album : ''} · ${fmtDur(s.durationSec)} · ${fmtSize(s.size)}`),
-          h('div', { class: 'm' }, `Added ${fmtDate(s.addedAt)}${s.year ? ' · Released ' + s.year : ''}`)),
+          h('div', { class: 'm' }, `Added ${fmtDate(s.addedAt)}${s.addedBy ? ' by ' + s.addedBy : ''}${s.year ? ' · Released ' + s.year : ''}`)),
         h('button', { class: 'btn', disabled: !signedIn(), onclick: () => editDialog(s) }, 'Edit'),
         h('button', { class: 'btn danger', disabled: !signedIn(), onclick: () => removeSong(s) }, 'Delete')))
         : h('div', { class: 'm' }, 'No songs yet.')));
@@ -645,6 +647,10 @@ function render() {
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.view));
   const acct = $('#acct');
   acct.textContent = signedIn() ? 'Disconnect' : 'Connect';
+  const wl = $('#welcome');
+  wl.textContent = !signedIn() ? '' : state.cfg.name ? `Welcome, admin ${state.cfg.name}` : 'Add your name';
+  wl.onclick = signedIn() && !state.cfg.name ? loginDialog : null;
+  wl.style.cursor = wl.onclick ? 'pointer' : '';
   acct.onclick = () => { if (signedIn()) { state.used = null; renderUsage(); state.cfg = {}; store.set('kn_r2', ''); state.songs = []; render(); } else loginDialog(); };
   const view = { upload: viewUpload, songs: viewSongs, artists: viewArtists }[state.view]();
   const keep = document.activeElement?.type === 'search' ? document.activeElement.selectionStart : null;
