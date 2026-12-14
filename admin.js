@@ -85,12 +85,14 @@ const signedIn = () => !!(state.cfg.account && state.cfg.bucket && state.cfg.acc
 const pub = (path) => (path ? `${state.cfg.publicUrl.replace(/\/+$/, '')}/${path}` : '');
 
 // ------------------------------------------------------------------ storage (Cloudflare R2, S3 API)
-async function s3(method, key, { body, type, cache, query } = {}) {
+async function s3(method, key, { body, type, cache, query, ifMatch, ifNoneMatch } = {}) {
   const { account, bucket, accessKey, secretKey } = state.cfg;
   const url = `https://${account}.r2.cloudflarestorage.com/${bucket}${key ? '/' + key : ''}${query ? '?' + query : ''}`;
   const extra = {};
   if (type) extra['content-type'] = type;
   if (cache) extra['cache-control'] = cache;
+  if (ifMatch) extra['if-match'] = ifMatch;
+  if (ifNoneMatch) extra['if-none-match'] = ifNoneMatch;
   const headers = await signRequest({ method, url, headers: extra, accessKey, secretKey });
   let r;
   try { r = await fetch(url, { method, headers, body }); }
@@ -98,21 +100,28 @@ async function s3(method, key, { body, type, cache, query } = {}) {
   if (!r.ok && !(method === 'GET' && r.status === 404)) {
     const text = await r.text().catch(() => '');
     const code = (text.match(/<Code>(.*?)<\/Code>/) || [])[1] || r.status;
-    throw new Error(r.status === 403 ? `R2 refused the request (${code}). Check the access keys and that they can write to the bucket.` : `R2 error: ${code}`);
+    const err = new Error(r.status === 403 ? `R2 refused the request (${code}). Check the access keys and that they can write to the bucket.` : `R2 error: ${code}`);
+    err.status = r.status;
+    throw err;
   }
   return r;
 }
 
 async function readDb() {
   const r = await s3('GET', 'songs.json');
-  if (r.status === 404) return { version: 1, songs: [], artistImages: {} };
+  if (r.status === 404) return { version: 1, songs: [], artistImages: {}, _etag: null };
   const db = JSON.parse(await r.text());
   db.artistImages = db.artistImages || {};
+  db._etag = r.headers.get('etag') || undefined; // undefined: cannot check (save anyway)
   return db;
 }
 async function writeDb(db) {
   db.updatedAt = Date.now();
-  await s3('PUT', 'songs.json', { body: JSON.stringify(db), type: 'application/json', cache: 'no-cache' });
+  const etag = db._etag;
+  delete db._etag;
+  // Only write if nobody else saved since we read it (R2 answers 412 otherwise).
+  await s3('PUT', 'songs.json', { body: JSON.stringify(db), type: 'application/json', cache: 'no-cache',
+    ...(etag === null ? { ifNoneMatch: '*' } : etag ? { ifMatch: etag } : {}) });
   state.songs = db.songs;
   state.images = db.artistImages || {};
 }
@@ -160,8 +169,16 @@ async function loadSongs() {
  */
 async function save({ add = [], remove = [], mutate }) {
   for (const f of add) await s3('PUT', f.key, { body: f.body, type: f.type, cache: 'public, max-age=31536000, immutable' });
-  const db = mutate(await readDb());
-  await writeDb(db);
+  let db;
+  for (let attempt = 0; ; attempt++) {
+    db = mutate(await readDb());
+    try { await writeDb(db); break; }
+    catch (e) {
+      // Another admin saved at the same moment: read the new list and apply the change again.
+      if (e.status !== 412 || attempt >= 8) throw e.status === 412 ? new Error('Another admin is saving right now. Try again in a moment.') : e;
+      await new Promise((r) => setTimeout(r, 150 + Math.random() * 450 * (attempt + 1)));
+    }
+  }
   for (const k of remove) await s3('DELETE', k);
   refreshUsage();
   return db;
@@ -583,3 +600,10 @@ document.querySelectorAll('#nav button').forEach((b) => b.addEventListener('clic
 window.addEventListener('beforeunload', (e) => { if (state.publishing) e.preventDefault(); });
 await loadSongs();
 render();
+
+// Pick up changes other admins made while this tab was in the background.
+window.addEventListener('focus', async () => {
+  if (!signedIn() || state.publishing || state.queue.length || $('#dlg')?.open) return;
+  await loadSongs();
+  render();
+});
