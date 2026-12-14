@@ -75,3 +75,8 @@ body.has-player #toasts{bottom:100px}
 .btn.sm{padding:4px 10px;font-size:13px}
 .artist .cov.lg{cursor:pointer}.t.clickable{cursor:pointer}
 .qedit{display:flex;flex-direction:column;gap:6px}.qedit input{padding:7px 10px;font-size:14px}
+.finds{max-height:60vh;overflow:auto;margin-top:8px}
+.find{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line);cursor:pointer}
+.find:first-child{border-top:0}
+.find img{width:56px;height:56px;border-radius:50%;object-fit:cover;background:var(--bg)}
+.find input{width:18px;height:18px}

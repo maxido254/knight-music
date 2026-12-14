@@ -1,5 +1,6 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
 import { signRequest } from './sigv4.js';
+import { findArtistPicture, fetchImage } from './finder.js';
 import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
@@ -449,6 +450,57 @@ async function setArtistPicture(a, remove = false) {
   } catch (e) { toast(e.message); }
 }
 
+async function findPicturesDialog() {
+  const dlg = $('#dlg');
+  const groups = new Map();
+  for (const s of state.songs) for (const n of artistsOf(s)) if (!groups.has(nameKey(n))) groups.set(nameKey(n), n);
+  const todo = [...groups.entries()].filter(([k]) => !state.images[k]);
+  if (!todo.length) { toast('Every artist already has a picture'); return; }
+  const list = h('div', { class: 'finds' });
+  const status = h('div', { class: 'm mt' }, 'Looking…');
+  const apply = h('button', { class: 'btn primary', disabled: true }, 'Save ticked pictures');
+  const found = [];
+  let cancelled = false;
+  dlg.replaceChildren(h('h2', null, 'Find artist pictures'), list, status,
+    h('div', { class: 'row mt' }, apply, h('button', { class: 'btn', onclick: () => { cancelled = true; dlg.close(); } }, 'Close')));
+  dlg.showModal();
+  dlg.addEventListener('close', () => { cancelled = true; }, { once: true });
+  apply.onclick = async () => {
+    const chosen = found.filter((f) => f.box.checked);
+    if (!chosen.length) return;
+    apply.disabled = true; status.textContent = 'Saving…';
+    const add = [], map = {};
+    let failed = 0;
+    for (const f of chosen) {
+      try {
+        const bytes = await shrinkImage(await fetchImage(f.r.url));
+        const path = `covers/${hex(await crypto.subtle.digest('SHA-1', bytes)).slice(0, 20)}.jpg`;
+        add.push({ key: path, body: new Blob([bytes], { type: 'image/jpeg' }), type: 'image/jpeg' });
+        map[f.key] = path;
+      } catch { failed++; }
+    }
+    try {
+      if (Object.keys(map).length) await save({ add, mutate: (j) => { j.artistImages = j.artistImages || {}; for (const [k, v] of Object.entries(map)) if (!j.artistImages[k]) j.artistImages[k] = v; return j; } });
+      dlg.close();
+      toast(`${Object.keys(map).length} picture${Object.keys(map).length === 1 ? '' : 's'} saved${failed ? `, ${failed} could not be downloaded` : ''}`);
+      render();
+    } catch (e) { status.textContent = e.message; apply.disabled = false; }
+  };
+  let missing = 0;
+  for (let i = 0; i < todo.length && !cancelled; i++) {
+    const [key, name] = todo[i];
+    status.textContent = `Looking… ${i + 1} of ${todo.length}`;
+    const r = await findArtistPicture(name, nameKey);
+    if (!r) { missing++; continue; }
+    const box = h('input', { type: 'checkbox', checked: r.sure });
+    found.push({ key, r, box });
+    list.append(h('label', { class: 'find' }, box, h('img', { src: r.url, referrerpolicy: 'no-referrer', alt: '' }),
+      h('div', null, h('div', { class: 't' }, name), h('div', { class: 'm' }, `${r.source}: ${r.label}${r.sure ? '' : ' · not sure, check it'}`))));
+    apply.disabled = false;
+  }
+  if (!cancelled) status.textContent = found.length ? `${found.length} found${missing ? `, ${missing} not found` : ''}. Untick any that look wrong.` : 'Nothing found. Set pictures yourself with Change picture.';
+}
+
 function viewArtists() {
   const groups = new Map();
   for (const s of state.songs) {
@@ -460,7 +512,7 @@ function viewArtists() {
   }
   const arr = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
   return h('div', null,
-    h('h1', null, 'Artists'),
+    h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'Artists'), h('button', { class: 'btn', disabled: !signedIn(), onclick: findPicturesDialog }, 'Find pictures')),
     h('div', { class: 'grid' }, arr.map((a) => {
       const own = state.images[nameKey(a.name)];
       return h('div', { class: 'artist' },
