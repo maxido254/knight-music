@@ -1,8 +1,8 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=14';
-import { GENRES, songGenre } from './genres.js?v=14';
-import { findArtistPicture, fetchImage } from './finder.js?v=14';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=14';
+import { signRequest } from './sigv4.js?v=15';
+import { GENRES, songGenre } from './genres.js?v=15';
+import { findArtistPicture, fetchImage } from './finder.js?v=15';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=15';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -561,10 +561,12 @@ function viewApp() {
       const v = f.min.value.trim();
       if (v && !/^\d+(\.\d+)*$/.test(v)) { toast('Type the version with numbers and dots, like 1.0.0.0.2'); return; }
       const body = { minVersion: v, message: clean(f.msg.value, 200), legacy: legacy.checked };
-      if (legacy.checked !== legacyWas) {
+      if (legacy.checked !== legacyWas || !legacy.checked) {
         // Version 1.0.0.0.1 and older read songs.json: empty it to cut them off, or copy the full list back to let them in.
         const lib = await readDb(); delete lib._etag;
-        const old = legacy.checked ? lib : { version: 1, songs: [], artistImages: {}, updatedAt: Date.now() };
+        // The first app has no update check, so the notice is a single "song" it will list under K-night.
+        const notice = { id: 'notice', title: body.message || 'Install the new K-night app to listen', artist: 'K-night', artists: ['K-night'], credit: 'K-night', album: '', durationSec: 0, size: 0, format: 'mp3', file: 'notice.mp3', cover: null, addedAt: Date.now() };
+        const old = legacy.checked ? lib : { version: 1, songs: [notice], artistImages: {}, updatedAt: Date.now() };
         await s3('PUT', 'songs.json', { body: JSON.stringify(old), type: 'application/json', cache: 'no-cache' });
         legacyWas = legacy.checked;
       }
@@ -580,7 +582,7 @@ function viewApp() {
       h('label', null, 'Message'), f.msg,
       h('label', { class: 'chk mt' }, legacy, ' Let version 1.0.0.0.1 (the first app) play the music'),
       h('div', { class: 'row mt' }, save1), note),
-    h('div', { class: 'm mt' }, 'Type the version like it shows in the app, for example 1.0.0.0.2. Older apps lose the music (Music and Downloads tabs show "Update needed") but still work as a media player. Leave it empty to allow everyone. The tick box is for the first app, which has no update check: untick it and that app sees no songs; tick it again to give them back.'));
+    h('div', { class: 'm mt' }, 'Type the version like it shows in the app, for example 1.0.0.0.2. Older apps lose the music (Music and Downloads tabs show "Update needed") but still work as a media player. Leave it empty to allow everyone. The tick box is for the first app, which has no update check: untick it and that app sees one notice song with your message instead of the music; tick it again to give them back.'));
 }
 
 function viewArtists() {
