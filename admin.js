@@ -1,7 +1,7 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=8';
-import { findArtistPicture, fetchImage } from './finder.js?v=8';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=8';
+import { signRequest } from './sigv4.js?v=9';
+import { findArtistPicture, fetchImage } from './finder.js?v=9';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=9';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -108,12 +108,17 @@ async function s3(method, key, { body, type, cache, query, ifMatch, ifNoneMatch 
   return r;
 }
 
+const strongTag = (t) => (t ? t.replace(/^W\//, '') : t);
 async function readDb() {
+  // The tag is read first (HEAD gives the stored object's real tag, GET may come back compressed with a weak one).
+  // If someone saves between the two calls, our write is refused and we simply retry.
+  let tag;
+  try { tag = strongTag((await s3('HEAD', 'songs.json')).headers.get('etag')) || undefined; } catch {}
   const r = await s3('GET', 'songs.json');
-  if (r.status === 404) return { version: 1, songs: [], artistImages: {}, _etag: null };
+  if (r.status === 404) return { version: 1, songs: [], artistImages: {}, _etag: tag ? undefined : null };
   const db = JSON.parse(await r.text());
   db.artistImages = db.artistImages || {};
-  db._etag = r.headers.get('etag') || undefined; // undefined: cannot check (save anyway)
+  db._etag = tag || strongTag(r.headers.get('etag')) || undefined; // undefined: cannot check (save anyway)
   return db;
 }
 async function writeDb(db) {
@@ -170,9 +175,13 @@ async function loadSongs() {
  */
 async function save({ add = [], remove = [], mutate }) {
   for (const f of add) await s3('PUT', f.key, { body: f.body, type: f.type, cache: 'public, max-age=31536000, immutable' });
-  let db;
+  let db, lastTag, skipCheck = false;
   for (let attempt = 0; ; attempt++) {
     db = mutate(await readDb());
+    // Refused although the list did not change since the last try: the check itself is not working here, so save without it.
+    if (attempt > 0 && db._etag !== undefined && db._etag === lastTag) skipCheck = true;
+    lastTag = db._etag;
+    if (skipCheck) db._etag = undefined;
     try { await writeDb(db); break; }
     catch (e) {
       // Another admin saved at the same moment: read the new list and apply the change again.
