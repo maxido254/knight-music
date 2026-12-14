@@ -74,3 +74,4 @@ body.has-player #toasts{bottom:100px}
 .drop small{display:block;font-size:12px;margin-top:4px}
 .btn.sm{padding:4px 10px;font-size:13px}
 .artist .cov.lg{cursor:pointer}.t.clickable{cursor:pointer}
+.qedit{display:flex;flex-direction:column;gap:6px}.qedit input{padding:7px 10px;font-size:14px}

@@ -52,6 +52,19 @@ export function parseCredit(str, comma = false) {
   }
   return out;
 }
+/** Use the spelling already in the library, so "burna boy" and "Burna Boy" are one artist. */
+function canonNames(names, extra = []) {
+  const known = new Map();
+  for (const s of [...state.songs, ...extra]) for (const n of artistsOf(s)) if (!known.has(nameKey(n))) known.set(nameKey(n), n);
+  const out = [], seen = new Set();
+  for (const n of names) {
+    const k = nameKey(n);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(known.get(k) || n);
+  }
+  return out.length ? out : ['Unknown Artist'];
+}
 const artistsOf = (s) => (s.artists && s.artists.length ? s.artists : [s.artist]);
 
 // ------------------------------------------------------------------ state
@@ -277,6 +290,9 @@ async function publish() {
     render();
     try {
       const ext = q.out.ext, m = q.meta;
+      m.title = clean(m.title) || q.file.name;
+      m.artists = canonNames(m.artists, ready.filter((o) => o !== q && o.status === 'done').map((o) => o.meta));
+      m.artist = m.artists[0]; m.credit = m.artists.join(', ');
       const file = `music/${q.id}.${ext}`;
       const add = [{ key: file, body: q.out.blob, type: ext === 'mp3' ? 'audio/mpeg' : (q.file.type || 'audio/mpeg') }];
       let cover = null;
@@ -350,8 +366,17 @@ function viewUpload() {
       state.queue.map((q) => h('div', { class: 'item' },
         h('div', { class: 'cov', style: q.meta?.cover ? { backgroundImage: `url("${URL.createObjectURL(new Blob([q.meta.cover.bytes], { type: q.meta.cover.mime }))}")` } : {} }),
         h('div', { class: 'grow' },
-          h('div', { class: 't' }, q.meta?.title || q.file.name),
-          h('div', { class: 'm' }, q.meta ? `${q.meta.credit}${q.meta.album ? ' · ' + q.meta.album : ''} · ${fmtDur(q.meta.durationSec)} · ${fmtSize((q.out?.blob || q.file).size)}` : fmtSize(q.file.size)),
+          q.status === 'ready' ? h('div', { class: 'qedit' },
+            h('input', { type: 'text', value: q.meta.title, placeholder: 'Song name', onchange: (e) => { q.meta.title = clean(e.target.value) || q.meta.title; e.target.value = q.meta.title; } }),
+            h('input', { type: 'text', value: q.meta.artists.join(', '), placeholder: 'Artists, separated by commas', onchange: (e) => {
+              const names = parseCredit(e.target.value, true);
+              q.meta.artists = names.length ? names : ['Unknown Artist'];
+              q.meta.artist = q.meta.artists[0]; q.meta.credit = q.meta.artists.join(', ');
+              e.target.value = q.meta.credit;
+            } }))
+          : h('div', { class: 't' }, q.meta?.title || q.file.name),
+          q.status === 'ready' ? null : h('div', { class: 'm' }, q.meta ? `${q.meta.credit}${q.meta.album ? ' · ' + q.meta.album : ''} · ${fmtDur(q.meta.durationSec)} · ${fmtSize((q.out?.blob || q.file).size)}` : fmtSize(q.file.size)),
+          q.status === 'ready' ? h('div', { class: 'm' }, `${fmtDur(q.meta.durationSec)} · ${fmtSize((q.out?.blob || q.file).size)}`) : null,
           q.note ? h('div', { class: 'm' }, q.note) : null),
         q.status === 'ready' ? h('button', { class: 'btn', onclick: () => changeQueueCover(q) }, q.customCover ? 'Cover ✓' : 'Change cover') : null,
         h('span', { class: `tag ${cls[q.status] || ''}` }, label[q.status]))),
@@ -450,8 +475,7 @@ function editDialog(s) {
     h('div', { class: 'row mt' },
       h('button', { class: 'btn primary', onclick: async () => {
         try {
-          const names = parseCredit(f.artist.value, true);
-          if (!names.length) names.push('Unknown Artist');
+          const names = canonNames(parseCredit(f.artist.value, true), state.songs.filter((o) => o.id !== s.id));
           const v = { title: clean(f.title.value), artist: names[0], artists: names, credit: names.join(', '), album: clean(f.album.value) };
           if (!v.title) return;
           const add = [], remove = [];
