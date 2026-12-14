@@ -1,7 +1,7 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=7';
-import { findArtistPicture, fetchImage } from './finder.js?v=7';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=7';
+import { signRequest } from './sigv4.js?v=8';
+import { findArtistPicture, fetchImage } from './finder.js?v=8';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=8';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -342,7 +342,7 @@ function loginDialog() {
   const dlg = $('#dlg');
   const c = state.cfg;
   const field = (k, label, type = 'text', ph = '') => { const i = h('input', { type, value: c[k] || '', placeholder: ph }); return [h('label', null, label), i, i]; };
-  const f = { name: field('name', 'Your name', 'text', 'e.g. Shii'), account: field('account', 'Cloudflare Account ID', 'text', '32 letters and digits'), bucket: field('bucket', 'Bucket name', 'text', 'knight-music'),
+  const f = { name: field('name', 'Your name', 'text', ''), account: field('account', 'Cloudflare Account ID', 'text', '32 letters and digits'), bucket: field('bucket', 'Bucket name', 'text', 'knight-music'),
     accessKey: field('accessKey', 'Access Key ID', 'text'), secretKey: field('secretKey', 'Secret Access Key', 'password'),
     publicUrl: field('publicUrl', 'Public bucket URL', 'text', 'https://pub-xxxxxxxx.r2.dev') };
   dlg.replaceChildren(
