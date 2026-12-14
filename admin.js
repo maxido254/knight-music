@@ -1,8 +1,8 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=13';
-import { GENRES, songGenre } from './genres.js?v=13';
-import { findArtistPicture, fetchImage } from './finder.js?v=13';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=13';
+import { signRequest } from './sigv4.js?v=14';
+import { GENRES, songGenre } from './genres.js?v=14';
+import { findArtistPicture, fetchImage } from './finder.js?v=14';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=14';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -109,14 +109,22 @@ async function s3(method, key, { body, type, cache, query, ifMatch, ifNoneMatch 
   return r;
 }
 
+const LIB = 'library.json'; // what the app reads. songs.json is the old copy for old app versions.
 const strongTag = (t) => (t ? t.replace(/^W\//, '') : t);
 async function readDb() {
   // The tag is read first (HEAD gives the stored object's real tag, GET may come back compressed with a weak one).
   // If someone saves between the two calls, our write is refused and we simply retry.
   let tag;
-  try { tag = strongTag((await s3('HEAD', 'songs.json')).headers.get('etag')) || undefined; } catch {}
-  const r = await s3('GET', 'songs.json');
-  if (r.status === 404) return { version: 1, songs: [], artistImages: {}, _etag: tag ? undefined : null };
+  try { tag = strongTag((await s3('HEAD', LIB)).headers.get('etag')) || undefined; } catch {}
+  const r = await s3('GET', LIB);
+  if (r.status === 404) {
+    // First time on library.json: start from the old songs.json list, and create the new file on the next write.
+    const old = await s3('GET', 'songs.json');
+    const seed = old.status === 404 ? { version: 1, songs: [], artistImages: {} } : JSON.parse(await old.text());
+    seed.artistImages = seed.artistImages || {};
+    seed._etag = tag ? undefined : null;
+    return seed;
+  }
   const db = JSON.parse(await r.text());
   db.artistImages = db.artistImages || {};
   db._etag = tag || strongTag(r.headers.get('etag')) || undefined; // undefined: cannot check (save anyway)
@@ -127,8 +135,15 @@ async function writeDb(db) {
   const etag = db._etag;
   delete db._etag;
   // Only write if nobody else saved since we read it (R2 answers 412 otherwise).
-  await s3('PUT', 'songs.json', { body: JSON.stringify(db), type: 'application/json', cache: 'no-cache',
+  const body = JSON.stringify(db);
+  await s3('PUT', LIB, { body, type: 'application/json', cache: 'no-cache',
     ...(etag === null ? { ifNoneMatch: '*' } : etag ? { ifMatch: etag } : {}) });
+  // Old app versions read songs.json. Keep it current unless you switched them off on the App updates page.
+  try {
+    const a = await s3('GET', 'app.json');
+    const legacy = a.status === 404 ? true : JSON.parse(await a.text()).legacy !== false;
+    if (legacy) await s3('PUT', 'songs.json', { body, type: 'application/json', cache: 'no-cache' });
+  } catch {}
   state.songs = db.songs;
   state.images = db.artistImages || {};
 }
@@ -163,8 +178,11 @@ function renderUsage() {
 async function loadSongs() {
   if (!signedIn()) return;
   try {
-    const r = await fetch(`${pub('songs.json')}?t=${Date.now()}`, { cache: 'no-store' });
+    let r = await fetch(`${pub(LIB)}?t=${Date.now()}`, { cache: 'no-store' });
+    let migrate = false;
+    if (r.status === 404) { r = await fetch(`${pub('songs.json')}?t=${Date.now()}`, { cache: 'no-store' }); migrate = r.ok; }
     const j = r.ok ? await r.json() : {};
+    if (migrate) save({ mutate: (x) => x }).catch(() => {});
     state.songs = j.songs || [];
     state.images = j.artistImages || {};
   } catch { state.songs = []; state.images = {}; }
@@ -524,12 +542,15 @@ function viewApp() {
     min: h('input', { type: 'text', placeholder: 'e.g. 1.0.0.0.2', disabled: true }),
     msg: h('input', { type: 'text', placeholder: 'Optional message', disabled: true }),
   };
+  const legacy = h('input', { type: 'checkbox', checked: true, disabled: true });
+  let legacyWas = true;
   const save1 = h('button', { class: 'btn primary', disabled: true }, 'Save');
   const note = h('div', { class: 'm mt' }, signedIn() ? 'Loading…' : 'Connect your bucket first.');
   if (signedIn()) {
     s3('GET', 'app.json').then(async (r) => {
       const j = r.status === 404 ? {} : JSON.parse(await r.text());
       f.min.value = j.minVersion || ''; f.msg.value = j.message || '';
+      legacyWas = j.legacy !== false; legacy.checked = legacyWas; legacy.disabled = false;
       for (const x of Object.values(f)) x.disabled = false;
       save1.disabled = false;
       note.textContent = j.minVersion ? `Versions older than ${j.minVersion} are switched off.` : 'All versions are allowed.';
@@ -539,7 +560,14 @@ function viewApp() {
     try {
       const v = f.min.value.trim();
       if (v && !/^\d+(\.\d+)*$/.test(v)) { toast('Type the version with numbers and dots, like 1.0.0.0.2'); return; }
-      const body = { minVersion: v, message: clean(f.msg.value, 200) };
+      const body = { minVersion: v, message: clean(f.msg.value, 200), legacy: legacy.checked };
+      if (legacy.checked !== legacyWas) {
+        // Version 1.0.0.0.1 and older read songs.json: empty it to cut them off, or copy the full list back to let them in.
+        const lib = await readDb(); delete lib._etag;
+        const old = legacy.checked ? lib : { version: 1, songs: [], artistImages: {}, updatedAt: Date.now() };
+        await s3('PUT', 'songs.json', { body: JSON.stringify(old), type: 'application/json', cache: 'no-cache' });
+        legacyWas = legacy.checked;
+      }
       await s3('PUT', 'app.json', { body: JSON.stringify(body), type: 'application/json', cache: 'no-cache' });
       note.textContent = body.minVersion ? `Versions older than ${body.minVersion} are switched off.` : 'All versions are allowed.';
       toast('Saved');
@@ -550,8 +578,9 @@ function viewApp() {
     h('div', { class: 'card' },
       h('label', null, 'Lowest version allowed'), f.min,
       h('label', null, 'Message'), f.msg,
+      h('label', { class: 'chk mt' }, legacy, ' Let version 1.0.0.0.1 (the first app) play the music'),
       h('div', { class: 'row mt' }, save1), note),
-    h('div', { class: 'm mt' }, 'Type the version like it shows in the app, for example 1.0.0.0.2. Older apps lose the music (Music and Downloads tabs show "Update needed") but still work as a media player. Leave it empty to allow everyone.'));
+    h('div', { class: 'm mt' }, 'Type the version like it shows in the app, for example 1.0.0.0.2. Older apps lose the music (Music and Downloads tabs show "Update needed") but still work as a media player. Leave it empty to allow everyone. The tick box is for the first app, which has no update check: untick it and that app sees no songs; tick it again to give them back.'));
 }
 
 function viewArtists() {
