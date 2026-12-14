@@ -1,8 +1,8 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=11';
-import { GENRES, songGenre } from './genres.js?v=11';
-import { findArtistPicture, fetchImage } from './finder.js?v=11';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=11';
+import { signRequest } from './sigv4.js?v=12';
+import { GENRES, songGenre } from './genres.js?v=12';
+import { findArtistPicture, fetchImage } from './finder.js?v=12';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=12';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -521,7 +521,7 @@ async function findPicturesDialog(only) {
 
 function viewApp() {
   const f = {
-    min: h('input', { type: 'number', min: 0, step: 1, value: 0, disabled: true }),
+    min: h('input', { type: 'text', placeholder: 'e.g. 1.0.0.0.2', disabled: true }),
     msg: h('input', { type: 'text', placeholder: 'Optional message', disabled: true }),
   };
   const save1 = h('button', { class: 'btn primary', disabled: true }, 'Save');
@@ -529,27 +529,29 @@ function viewApp() {
   if (signedIn()) {
     s3('GET', 'app.json').then(async (r) => {
       const j = r.status === 404 ? {} : JSON.parse(await r.text());
-      f.min.value = j.minVersion || 0; f.msg.value = j.message || '';
+      f.min.value = j.minVersion || ''; f.msg.value = j.message || '';
       for (const x of Object.values(f)) x.disabled = false;
       save1.disabled = false;
-      note.textContent = j.minVersion ? `Versions below ${j.minVersion} are switched off.` : 'All versions are allowed.';
+      note.textContent = j.minVersion ? `Versions older than ${j.minVersion} are switched off.` : 'All versions are allowed.';
     }).catch((e) => { note.textContent = e.message; });
   }
   save1.onclick = async () => {
     try {
-      const body = { minVersion: Math.max(0, Math.floor(Number(f.min.value) || 0)), message: clean(f.msg.value, 200) };
+      const v = f.min.value.trim();
+      if (v && !/^\d+(\.\d+)*$/.test(v)) { toast('Type the version with numbers and dots, like 1.0.0.0.2'); return; }
+      const body = { minVersion: v, message: clean(f.msg.value, 200) };
       await s3('PUT', 'app.json', { body: JSON.stringify(body), type: 'application/json', cache: 'no-cache' });
-      note.textContent = body.minVersion ? `Versions below ${body.minVersion} are switched off.` : 'All versions are allowed.';
+      note.textContent = body.minVersion ? `Versions older than ${body.minVersion} are switched off.` : 'All versions are allowed.';
       toast('Saved');
     } catch (e) { toast(e.message); }
   };
   return h('div', null,
     h('h1', null, 'App updates'),
     h('div', { class: 'card' },
-      h('label', null, 'Lowest version number allowed'), f.min,
+      h('label', null, 'Lowest version allowed'), f.min,
       h('label', null, 'Message'), f.msg,
       h('div', { class: 'row mt' }, save1), note),
-    h('div', { class: 'm mt' }, 'The version number is the build number: the first app is 1, this one is 2, the next is 3. Apps below the number show "Update needed" and stop working. Set 0 to allow everyone.'));
+    h('div', { class: 'm mt' }, 'Type the version like it shows in the app, for example 1.0.0.0.2. Older apps show "Update needed" and stop working. Leave it empty to allow everyone.'));
 }
 
 function viewArtists() {
