@@ -1,8 +1,8 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=17';
-import { GENRES, songGenre } from './genres.js?v=17';
-import { findArtistPicture, fetchImage } from './finder.js?v=17';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=17';
+import { signRequest } from './sigv4.js?v=18';
+import { GENRES, songGenre } from './genres.js?v=18';
+import { findArtistPicture, fetchImage } from './finder.js?v=18';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=18';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -543,6 +543,7 @@ function viewApp() {
     msg: h('input', { type: 'text', placeholder: 'Optional message', disabled: true }),
   };
   const legacy = h('input', { type: 'checkbox', checked: true, disabled: true });
+  const auto = h('input', { type: 'checkbox', disabled: true });
   let legacyWas = true;
   const save1 = h('button', { class: 'btn primary', disabled: true }, 'Save');
   const note = h('div', { class: 'm mt' }, signedIn() ? 'Loading…' : 'Connect your bucket first.');
@@ -551,6 +552,7 @@ function viewApp() {
       const j = r.status === 404 ? {} : JSON.parse(await r.text());
       f.min.value = j.minVersion || ''; f.msg.value = j.message || '';
       legacyWas = j.legacy !== false; legacy.checked = legacyWas; legacy.disabled = false;
+      auto.checked = j.auto === true; auto.disabled = false;
       for (const x of Object.values(f)) x.disabled = false;
       save1.disabled = false;
       note.textContent = j.minVersion ? `Versions older than ${j.minVersion} are switched off.` : 'All versions are allowed.';
@@ -560,7 +562,7 @@ function viewApp() {
     try {
       const v = f.min.value.trim();
       if (v && !/^\d+(\.\d+)*$/.test(v)) { toast('Type the version with numbers and dots, like 1.0.0.0.2'); return; }
-      const body = { minVersion: v, message: clean(f.msg.value, 200), legacy: legacy.checked };
+      const body = { minVersion: v, message: clean(f.msg.value, 200), legacy: legacy.checked, auto: auto.checked };
       if (legacy.checked !== legacyWas || !legacy.checked) {
         // Version 1.0.0.0.1 and older read songs.json: empty it to cut them off, or copy the full list back to let them in.
         const lib = await readDb(); delete lib._etag;
@@ -580,9 +582,10 @@ function viewApp() {
     h('div', { class: 'card' },
       h('label', null, 'Lowest version allowed'), f.min,
       h('label', null, 'Message'), f.msg,
+      h('label', { class: 'chk mt' }, auto, ' When I release a new app version, switch off the older ones automatically'),
       h('label', { class: 'chk mt' }, legacy, ' Let version 1.0.0.0.1 (the first app) play the music'),
       h('div', { class: 'row mt' }, save1), note),
-    h('div', { class: 'm mt' }, 'Type the version like it shows in the app, for example 1.0.0.0.2. Older apps lose the music (Music and Downloads tabs show "Update needed") but still work as a media player. Leave it empty to allow everyone. The tick box is for the first app, which has no update check: untick it and that app sees one notice song with your message instead of the music; tick it again to give them back.'));
+    h('div', { class: 'm mt' }, 'Type the version like it shows in the app, for example 1.0.0.0.2. Older apps lose the music (Music and Downloads tabs show "Update needed") but still work as a media player. Leave it empty to allow everyone. With the first tick box on, every new release raises this number by itself; turn it off and releases leave it alone. The second tick box is for the first app, which has no update check: untick it and that app sees one notice song with your message instead of the music; tick it again to give them back.'));
 }
 
 function viewArtists() {
