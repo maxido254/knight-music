@@ -3,8 +3,18 @@ export const GENRES = ['Gospel', 'Afrobeats', 'Amapiano', 'Hip hop', 'R&B', 'Pop
 const gospelTag = /gospel|christian|worship|praise|hymn|spiritual|inspirational|church/;
 const gospelWords = /\b(jesus|yesu|mungu|worship|praise|hallelujah|halleluyah|hosanna|jehovah|yahweh|christ|gospel)\b/;
 
+const strip = (n) => String(n || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, '');
+const KNOWN = {};
+for (const [genre, names] of Object.entries({
+  Dancehall: ['Vybz Kartel', 'Masicka', 'Masick', 'Busy Signal', 'Christopher Martin', 'Eschoninco', 'Demarco', 'Konshens', 'Shenseea', 'Alaine', 'Jada Kingdom', 'Rickman'],
+  'Hip hop': ['Drake', 'Chris Brown', 'Migos', 'Mifos', 'Offset', 'Takeoff', 'Quavo', 'Future'],
+  Gengetone: ['Spoiler 4t3', 'YBW Smith', 'Ethic', 'Ethic Entertainment', 'Ochungulo', 'Ochungulo Family', 'Father Moh', 'Ranz Cooby'],
+  Reggae: ['Chronixx'],
+})) for (const n of names) KNOWN[strip(n)] = genre;
+
 export function songGenre(s) {
   if (s.category) return s.category;
+  for (const a of [s.artist, ...(s.artists || [])]) if (KNOWN[strip(a)]) return KNOWN[strip(a)];
   const tag = String(s.genre || '').toLowerCase();
   if (gospelTag.test(tag) || gospelWords.test(`${s.title || ''} ${s.album || ''}`.toLowerCase())) return 'Gospel';
   if (!tag.trim()) return '';

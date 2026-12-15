@@ -1,8 +1,8 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=16';
-import { GENRES, songGenre } from './genres.js?v=16';
-import { findArtistPicture, fetchImage } from './finder.js?v=16';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=16';
+import { signRequest } from './sigv4.js?v=17';
+import { GENRES, songGenre } from './genres.js?v=17';
+import { findArtistPicture, fetchImage } from './finder.js?v=17';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=17';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
