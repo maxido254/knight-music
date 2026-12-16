@@ -1,5 +1,5 @@
 // Looks up artist pictures online: Deezer first (exact name match), Wikipedia as a backup.
-const jsonp = (url, timeout = 10000) => new Promise((ok, no) => {
+export const jsonp = (url, timeout = 10000) => new Promise((ok, no) => {
   const cb = 'kn_jp_' + Math.random().toString(36).slice(2);
   const s = document.createElement('script');
   const done = (fn, v) => { clearTimeout(t); delete window[cb]; s.remove(); fn(v); };

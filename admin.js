@@ -1,8 +1,9 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=18';
-import { GENRES, songGenre } from './genres.js?v=18';
-import { findArtistPicture, fetchImage } from './finder.js?v=18';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=18';
+import { signRequest } from './sigv4.js?v=19';
+import { GENRES, songGenre, isKnownArtist } from './genres.js?v=19';
+import { artistGenreOnline, artistForTitle } from './lookup.js?v=19';
+import { findArtistPicture, fetchImage } from './finder.js?v=19';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=19';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -436,12 +437,76 @@ function viewUpload() {
         !signedIn() ? h('span', { class: 'm' }, 'Connect your bucket first.') : null)) : null);
 }
 
+async function sortOnlineDialog() {
+  const dlg = $('#dlg');
+  const unknown = (s) => artistsOf(s).every((a) => nameKey(a) === 'unknown artist' || !nameKey(a));
+  // One lookup per artist, skipping artists the app already knows and songs you set a genre for.
+  const artists = new Map();
+  for (const s of state.songs) if (!s.category && !unknown(s)) for (const a of artistsOf(s).slice(0, 1)) if (!isKnownArtist(a) && !artists.has(nameKey(a))) artists.set(nameKey(a), a);
+  const noArtist = state.songs.filter(unknown);
+  const list = h('div', { class: 'finds' });
+  const status = h('div', { class: 'm mt' }, 'Looking…');
+  const apply = h('button', { class: 'btn primary', disabled: true }, 'Save ticked changes');
+  const props = [];
+  let cancelled = false;
+  dlg.replaceChildren(h('h2', null, 'Sort with internet'), list, status,
+    h('div', { class: 'row mt' }, apply, h('button', { class: 'btn', onclick: () => { cancelled = true; dlg.close(); } }, 'Close')));
+  dlg.showModal();
+  dlg.addEventListener('close', () => { cancelled = true; }, { once: true });
+  const add = (box, title, sub) => {
+    list.append(h('label', { class: 'find' }, box, h('div', null, h('div', { class: 't' }, title), h('div', { class: 'm' }, sub))));
+    apply.disabled = false;
+  };
+  apply.onclick = async () => {
+    apply.disabled = true; status.textContent = 'Saving…';
+    const chosen = props.filter((x) => x.box.checked);
+    try {
+      await save({ mutate: (j) => {
+        for (const x of chosen) {
+          if (x.type === 'genre') {
+            for (const song of j.songs) if (!song.category && nameKey(song.artists?.[0] || song.artist) === x.key) song.category = x.genre;
+          } else {
+            const song = j.songs.find((o) => o.id === x.id);
+            if (song && unknown(song)) { const names = parseCredit(x.artist); song.artists = names; song.artist = names[0]; song.credit = names.join(', '); }
+          }
+        }
+        return j;
+      } });
+      dlg.close(); toast(`${chosen.length} change${chosen.length === 1 ? '' : 's'} saved`); render();
+    } catch (e) { status.textContent = e.message; apply.disabled = false; }
+  };
+  let i = 0, found = 0;
+  const total = noArtist.length + artists.size;
+  const wait = () => new Promise((r) => setTimeout(r, 3200)); // the catalogue allows about 20 lookups a minute
+  for (const s of noArtist) {
+    if (cancelled) return;
+    status.textContent = `Looking… ${++i} of ${total}`;
+    try {
+      const a = await artistForTitle(s.title, nameKey);
+      if (a) { const box = h('input', { type: 'checkbox', checked: true }); props.push({ type: 'artist', id: s.id, artist: a, box }); add(box, s.title, `Artist: ${a}`); found++; }
+    } catch {}
+    await wait();
+  }
+  for (const [key, name] of artists) {
+    if (cancelled) return;
+    status.textContent = `Looking… ${++i} of ${total}`;
+    try {
+      const r = await artistGenreOnline(name, nameKey);
+      const count = state.songs.filter((x) => !x.category && nameKey(artistsOf(x)[0]) === key).length;
+      const now = songGenre({ ...(state.songs.find((x) => nameKey(artistsOf(x)[0]) === key) || {}), category: '' });
+      if (r && r.genre !== now) { const box = h('input', { type: 'checkbox', checked: true }); props.push({ type: 'genre', key, genre: r.genre, box }); add(box, `${name}: ${r.genre}`, `${count} song${count === 1 ? '' : 's'} · now ${now || 'no genre'} · catalogue says "${r.raw}"`); found++; }
+    } catch {}
+    await wait();
+  }
+  if (!cancelled) status.textContent = found ? `${found} found. Untick any that look wrong.` : 'Nothing to change.';
+}
+
 function viewSongs() {
   const q = state.filter.toLowerCase();
   const list = state.songs.filter((s) => !q || `${s.title} ${s.credit || ''} ${artistsOf(s).join(' ')} ${s.album}`.toLowerCase().includes(q));
   const search = h('input', { type: 'search', placeholder: 'Search songs, artists, albums', value: state.filter, oninput: (e) => { state.filter = e.target.value; render(); $('#main input[type=search]').focus(); } });
   return h('div', null,
-    h('h1', null, 'Songs'), search,
+    h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'Songs'), h('button', { class: 'btn', disabled: !signedIn(), onclick: sortOnlineDialog }, 'Sort with internet')), search,
     h('div', { class: 'card mt' },
       list.length ? list.map((s) => h('div', { class: 'item' },
         h('div', { class: 'cov', style: coverStyle(s.cover) }),

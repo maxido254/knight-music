@@ -30,3 +30,21 @@ export function songGenre(s) {
   if (tag.includes('pop')) return 'Pop';
   return 'Other';
 }
+
+export const isKnownArtist = (name) => !!KNOWN[strip(name)];
+
+/** Turns a genre name from an online catalogue (iTunes) into one of ours. */
+export function mapGenre(raw) {
+  const g = String(raw || '').toLowerCase();
+  if (!g) return '';
+  if (/gospel|christian|worship|praise/.test(g)) return 'Gospel';
+  if (g.includes('dancehall')) return 'Dancehall';
+  if (g.includes('reggae')) return 'Reggae';
+  if (g.includes('amapiano')) return 'Amapiano';
+  if (g.includes('afro') || g.includes('african')) return 'Afrobeats';
+  if (g.includes('hip') || g.includes('rap')) return 'Hip hop';
+  if (/r&b|rnb|soul/.test(g)) return 'R&B';
+  if (g.includes('rock') || g.includes('alternative')) return 'Rock';
+  if (g.includes('pop')) return 'Pop';
+  return 'Other';
+}
