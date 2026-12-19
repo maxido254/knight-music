@@ -1,9 +1,9 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=19';
-import { GENRES, songGenre, isKnownArtist } from './genres.js?v=19';
-import { artistGenreOnline, artistForTitle } from './lookup.js?v=19';
-import { findArtistPicture, fetchImage } from './finder.js?v=19';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=19';
+import { signRequest } from './sigv4.js?v=20';
+import { GENRES, songGenre, isKnownArtist } from './genres.js?v=20';
+import { artistGenreOnline, artistForTitle } from './lookup.js?v=20';
+import { findArtistPicture, fetchImage } from './finder.js?v=20';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=20';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -149,8 +149,12 @@ async function writeDb(db) {
   state.images = db.artistImages || {};
 }
 const LIMIT = 10 * 1024 ** 3; // R2 free tier
+let usageTimer, usageAt = 0;
+/** The storage meter lists the whole bucket, so after saves it updates once things go quiet. */
+function refreshUsageSoon() { clearTimeout(usageTimer); usageTimer = setTimeout(refreshUsage, 10000); }
 async function refreshUsage() {
   if (!signedIn()) return;
+  usageAt = Date.now();
   try {
     let total = 0, token = '';
     do {
@@ -187,7 +191,7 @@ async function loadSongs() {
     state.songs = j.songs || [];
     state.images = j.artistImages || {};
   } catch { state.songs = []; state.images = {}; }
-  refreshUsage();
+  if (state.used == null || Date.now() - usageAt > 300000) refreshUsage();
 }
 
 /**
@@ -211,7 +215,7 @@ async function save({ add = [], remove = [], mutate }) {
     }
   }
   for (const k of remove) await s3('DELETE', k);
-  refreshUsage();
+  refreshUsageSoon();
   return db;
 }
 
@@ -540,7 +544,7 @@ async function setArtistPicture(a, remove = false) {
       add,
       mutate: (j) => { j.artistImages = j.artistImages || {}; if (path) j.artistImages[key] = path; else delete j.artistImages[key]; return j; },
     });
-    if (old && old !== path && !imageRefs(db).has(old)) { await s3('DELETE', old); refreshUsage(); }
+    if (old && old !== path && !imageRefs(db).has(old)) { await s3('DELETE', old); refreshUsageSoon(); }
     toast(remove ? 'Picture removed' : 'Picture saved');
     render();
   } catch (e) { toast(e.message); }
@@ -813,8 +817,12 @@ await loadSongs();
 render();
 
 // Pick up changes other admins made while this tab was in the background.
+let lastFocusLoad = 0;
 window.addEventListener('focus', async () => {
-  if (!signedIn() || state.publishing || state.queue.length || $('#dlg')?.open) return;
+  // Not while you are typing on the App updates page, and at most every 30 seconds.
+  if (!signedIn() || state.view === 'app' || state.publishing || state.queue.length || $('#dlg')?.open) return;
+  if (Date.now() - lastFocusLoad < 30000) return;
+  lastFocusLoad = Date.now();
   await loadSongs();
   render();
 });
