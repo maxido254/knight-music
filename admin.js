@@ -1,9 +1,10 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { signRequest } from './sigv4.js?v=20';
-import { GENRES, songGenre, isKnownArtist } from './genres.js?v=20';
-import { artistGenreOnline, artistForTitle } from './lookup.js?v=20';
-import { findArtistPicture, fetchImage } from './finder.js?v=20';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=20';
+import { cleanTitle, parseFilename } from './namer.js?v=21';
+import { signRequest } from './sigv4.js?v=21';
+import { GENRES, songGenre, isKnownArtist } from './genres.js?v=21';
+import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=21';
+import { findArtistPicture, fetchImage } from './finder.js?v=21';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=21';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -222,27 +223,27 @@ async function save({ add = [], remove = [], mutate }) {
 // ------------------------------------------------------------------ reading files
 const extOf = (name) => (name.split('.').pop() || '').toLowerCase();
 
-function fromFilename(name) {
-  const base = name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').replace(/^\s*\d{1,3}\s*[-.)]\s*/, '').trim();
-  const m = base.match(/^(.+?)\s+-\s+(.+)$/);
-  return m ? { artist: m[1], title: m[2] } : { artist: '', title: base };
-}
-
 async function readTags(file) {
   let md = null;
   try { md = await parseBlob(file, { duration: true }); } catch {}
   const c = md?.common || {};
-  const guess = fromFilename(file.name);
+  const guess = parseFilename(file.name);
   const names = [];
   const add = (n) => { for (const p of parseCredit(n)) if (!names.some((x) => nameKey(x) === nameKey(p))) names.push(p); };
   (c.artists || []).forEach(add);
   if (!names.length) add(clean(c.artist));
-  if (!names.length) add(guess.artist);
+  let title = cleanTitle(clean(c.title)) || guess.title;
+  if (names.length) guess.feat.forEach(add);
+  else if (guess.hasArtist) guess.artists.forEach(add);
+  else {
+    // The name does not say who sings (e.g. "ckay love nwantiti remix"): ask the music catalogue who starts it.
+    const hit = await splitNameOnline(guess.title, nameKey);
+    if (hit) { add(hit.artist); title = hit.title; guess.feat.forEach(add); }
+  }
   const albumArtist = primaryName(clean(c.albumartist));
   if (albumArtist && !names.some((x) => nameKey(x) === nameKey(albumArtist))) names.unshift(albumArtist);
   if (!names.length) names.push('Unknown Artist');
   const artist = names[0];
-  const credit = clean(c.artist) || names.join(', ');
   let cover = null;
   const pic = md ? selectCover(c.picture) : null;
   if (pic?.data?.length) {
@@ -251,7 +252,7 @@ async function readTags(file) {
     cover = { bytes: new Uint8Array(pic.data), ext, mime: ext === 'jpg' ? 'image/jpeg' : `image/${ext}` };
   }
   return {
-    title: clean(c.title) || guess.title || file.name,
+    title: title || cleanTitle(file.name) || file.name,
     artist, artists: names, credit: names.length > 1 ? names.join(', ') : artist,
     album: clean(c.album),
     year: c.year || null,

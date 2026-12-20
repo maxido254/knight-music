@@ -1,6 +1,7 @@
 // Looks songs and artists up in Apple's public music catalogue (iTunes Search) to find genres and missing artist names.
-import { jsonp } from './finder.js?v=19';
-import { mapGenre } from './genres.js?v=19';
+import { jsonp } from './finder.js?v=21';
+import { mapGenre } from './genres.js?v=21';
+import { splitWithCatalogue } from './namer.js?v=21';
 
 async function search(term, limit) {
   const d = await jsonp(`https://itunes.apple.com/search?media=music&entity=song&limit=${limit}&term=${encodeURIComponent(term)}`, 15000);
@@ -23,4 +24,13 @@ export async function artistForTitle(title, key) {
   const k = key(title);
   const hit = (await search(title, 8)).find((r) => key(r.trackName) === k);
   return hit ? hit.artistName : null;
+}
+
+let lastCall = 0;
+/** Name has no artist ("ckay love nwantiti remix"): ask the catalogue who starts it. Returns {artist,title} or null. */
+export async function splitNameOnline(text, key) {
+  const wait = lastCall + 3200 - Date.now();
+  lastCall = Date.now() + Math.max(0, wait);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  try { return splitWithCatalogue(text, await search(text, 15), key); } catch { return null; }
 }
