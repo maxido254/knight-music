@@ -1,10 +1,10 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { cleanTitle, parseFilename } from './namer.js?v=22';
-import { signRequest } from './sigv4.js?v=22';
-import { GENRES, songGenre, isKnownArtist } from './genres.js?v=22';
-import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=22';
-import { findArtistPicture, fetchImage } from './finder.js?v=22';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=22';
+import { cleanTitle, parseFilename } from './namer.js?v=23';
+import { signRequest } from './sigv4.js?v=23';
+import { GENRES, songGenre, isKnownArtist } from './genres.js?v=23';
+import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=23';
+import { findArtistPicture, fetchImage } from './finder.js?v=23';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=23';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -99,10 +99,19 @@ async function s3(method, key, { body, type, cache, query, ifMatch, ifNoneMatch 
   if (cache) extra['cache-control'] = cache;
   if (ifMatch) extra['if-match'] = ifMatch;
   if (ifNoneMatch) extra['if-none-match'] = ifNoneMatch;
-  const headers = await signRequest({ method, url, headers: extra, accessKey, secretKey });
+  // A busy moment on the network or R2 shows up in the browser as a failed fetch ("CORS error"): try again a few times, freshly signed.
   let r;
-  try { r = await fetch(url, { method, headers, body }); }
-  catch { throw new Error('Could not reach R2. Check the Account ID and that the bucket CORS rule allows this page.'); }
+  for (let attempt = 0; ; attempt++) {
+    const headers = await signRequest({ method, url, headers: extra, accessKey, secretKey });
+    try {
+      r = await fetch(url, { method, headers, body });
+      if ((r.status === 429 || r.status >= 500) && attempt < 3) { await new Promise((ok) => setTimeout(ok, 1000 * 2 ** attempt)); continue; }
+      break;
+    } catch {
+      if (attempt >= 3) throw new Error('Could not reach R2 (network dropped or R2 was busy). Your files are still here: press Publish again. If it keeps happening, check the Account ID and the bucket CORS rule.');
+      await new Promise((ok) => setTimeout(ok, 1000 * 2 ** attempt));
+    }
+  }
   if (!r.ok && !(method === 'GET' && r.status === 404)) {
     const text = await r.text().catch(() => '');
     const code = (text.match(/<Code>(.*?)<\/Code>/) || [])[1] || r.status;
@@ -273,6 +282,8 @@ const toB64 = (u8) => {
 let renderTimer = 0;
 const renderSoon = () => { if (!renderTimer) renderTimer = setTimeout(() => { renderTimer = 0; render(); }, 250); };
 
+const withTimeout = (p, ms, msg) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error(msg)), ms); p.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); no(e); }); });
+
 async function addFiles(files) {
   const list = [...files].filter((f) => ALL_EXTS.includes(extOf(f.name)));
   const skipped = files.length - list.length;
@@ -301,7 +312,7 @@ async function processFiles(list) {
       q.out = { blob: file, ext, durationSec: q.meta.durationSec };
       if (needsConvert) {
         q.status = 'converting'; q.note = isVideo ? 'Taking the sound out of the video…' : `Shrinking to ${state.kbps} kbps…`; render();
-        const r = await toMp3(file, state.kbps, (p) => { q.note = `${isVideo ? 'Converting' : 'Shrinking'}… ${Math.round(p * 100)}%`; renderSoon(); });
+        const r = await withTimeout(toMp3(file, state.kbps, (p) => { q.note = `${isVideo ? 'Converting' : 'Shrinking'}… ${Math.round(p * 100)}%`; renderSoon(); }), 4 * 60_000 + (q.meta.durationSec || 0) * 1000, 'Conversion took too long, skipped');
         q.out = { blob: r.blob, ext: 'mp3', durationSec: r.durationSec };
         q.meta.durationSec = q.meta.durationSec || r.durationSec;
         q.note = `${fmtSize(file.size)} → ${fmtSize(r.blob.size)}`;
@@ -379,7 +390,7 @@ async function publish() {
       done++;
     } catch (e) {
       q.status = 'error'; q.note = e.message; toast(e.message);
-      break;
+      if (e.status === 403) break; // keys refused: no point trying the rest
     }
     render();
   }

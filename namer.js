@@ -38,6 +38,7 @@ export function cleanTitle(raw) {
   s = s.replace(/[\(\[\{]([^\)\]\}]*)[\)\]\}]/g, (m, inner) => {
     const t = inner.trim();
     if (!t) return ' ';
+    if (/^\d{1,3}$/.test(t)) return ' '; // copy counters such as (0), (1), [2]
     if (/^[A-Za-z0-9_-]{11}$/.test(t) && /\d/.test(t) && /[a-z]/i.test(t) && !/^\d+$/.test(t)) return ' '; // youtube id
     const { text } = stripNoiseRuns(' ' + t + ' ');
     const left = text.replace(/[\s.,|/\-\d]+/g, '');

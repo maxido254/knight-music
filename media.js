@@ -5,13 +5,10 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** Decodes the sound of an audio or video file. Throws if this browser can't read it. */
 async function decode(file) {
-  const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
-  try {
-    const buf = await file.arrayBuffer();
-    return await ctx.decodeAudioData(buf);
-  } finally {
-    ctx.close?.();
-  }
+  // An offline context has no limit on how many can exist (live AudioContexts are capped and made big batches stall).
+  const buf = await file.arrayBuffer();
+  const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  return await new Off(2, 44100, 44100).decodeAudioData(buf);
 }
 
 /** Turns any audio/video file into an MP3 at the chosen bitrate. Returns { blob, durationSec }. */
