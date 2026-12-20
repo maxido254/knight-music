@@ -1,10 +1,10 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { cleanTitle, parseFilename } from './namer.js?v=21';
-import { signRequest } from './sigv4.js?v=21';
-import { GENRES, songGenre, isKnownArtist } from './genres.js?v=21';
-import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=21';
-import { findArtistPicture, fetchImage } from './finder.js?v=21';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=21';
+import { cleanTitle, parseFilename } from './namer.js?v=22';
+import { signRequest } from './sigv4.js?v=22';
+import { GENRES, songGenre, isKnownArtist } from './genres.js?v=22';
+import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=22';
+import { findArtistPicture, fetchImage } from './finder.js?v=22';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=22';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -83,6 +83,8 @@ const state = {
   filter: '',
   publishing: false,
   compress: store.get('kn_compress') !== 'off',
+  auto: store.get('kn_auto') !== 'off',
+  busy: 0,
   kbps: Number(store.get('kn_kbps')) || 128,
 };
 const signedIn = () => !!(state.cfg.account && state.cfg.bucket && state.cfg.accessKey && state.cfg.secretKey && state.cfg.publicUrl);
@@ -275,6 +277,11 @@ async function addFiles(files) {
   const list = [...files].filter((f) => ALL_EXTS.includes(extOf(f.name)));
   const skipped = files.length - list.length;
   if (skipped) toast(`${skipped} file(s) skipped: not a music or video file`);
+  state.busy++;
+  try { await processFiles(list); } finally { state.busy--; autoPublishSoon(); }
+}
+
+async function processFiles(list) {
   for (const file of list) {
     const q = { file, status: 'reading', meta: null, id: '', note: '' };
     state.queue.push(q);
@@ -331,6 +338,17 @@ async function changeQueueCover(q) {
   catch { toast('Could not read that picture'); }
 }
 
+// Publishes by itself once every file has been read / converted, after a short pause so a quick edit is still possible.
+let autoTimer = 0;
+function autoPublishSoon() {
+  clearTimeout(autoTimer);
+  if (!state.auto || state.busy > 0 || state.publishing || !signedIn()) return render();
+  if (!state.queue.some((q) => q.status === 'ready')) return render();
+  state.autoAt = Date.now() + 8000;
+  autoTimer = setTimeout(() => { state.autoAt = 0; if (state.auto && state.busy === 0) publish(); }, 8000);
+  render();
+}
+
 async function publish() {
   const ready = state.queue.filter((q) => q.status === 'ready');
   if (!ready.length || state.publishing) return;
@@ -366,8 +384,10 @@ async function publish() {
     render();
   }
   state.publishing = false;
+  state.autoAt = 0;
   if (done) toast(`${done} song${done > 1 ? 's' : ''} published. The app sees them right away.`);
   render();
+  if (done) autoPublishSoon(); // more files may have finished while this batch was uploading
 }
 
 // ------------------------------------------------------------------ views
@@ -415,6 +435,7 @@ function viewUpload() {
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: state.compress, onchange: (e) => { state.compress = e.target.checked; store.set('kn_compress', e.target.checked ? 'on' : 'off'); } }), ' Make songs smaller'),
       h('select', { onchange: (e) => { state.kbps = Number(e.target.value); store.set('kn_kbps', String(state.kbps)); } },
         [[96, '96 kbps · smallest'], [128, '128 kbps · good (recommended)'], [192, '192 kbps · high quality']].map(([v, t]) => h('option', { value: v, selected: v === state.kbps }, t))),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: state.auto, onchange: (e) => { state.auto = e.target.checked; store.set('kn_auto', e.target.checked ? 'on' : 'off'); if (state.auto) autoPublishSoon(); else { clearTimeout(autoTimer); state.autoAt = 0; render(); } } }), ' Publish automatically when all files are ready'),
       null),
     drop,
     state.queue.length ? h('div', { class: 'card mt' },
@@ -436,6 +457,7 @@ function viewUpload() {
         q.status === 'ready' ? h('button', { class: 'btn', onclick: () => changeQueueCover(q) }, q.customCover ? 'Cover ✓' : 'Change cover') : null,
         h('span', { class: `tag ${cls[q.status] || ''}` }, label[q.status]))),
       h('div', { class: 'row mt' },
+        state.auto && state.autoAt && !state.publishing ? h('span', { class: 'm' }, 'Publishing automatically in a few seconds… ') : null,
         h('button', { class: 'btn primary', disabled: !ready || state.publishing || !signedIn(), onclick: publish },
           state.publishing ? 'Publishing…' : `Publish ${ready} song${ready === 1 ? '' : 's'}`),
         h('button', { class: 'btn', disabled: state.publishing, onclick: () => { state.queue = []; render(); } }, 'Clear'),
