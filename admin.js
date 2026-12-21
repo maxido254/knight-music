@@ -1,10 +1,10 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { cleanTitle, parseFilename } from './namer.js?v=24';
-import { signRequest } from './sigv4.js?v=24';
-import { GENRES, songGenre, isKnownArtist } from './genres.js?v=24';
-import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=24';
-import { findArtistPicture, fetchImage } from './finder.js?v=24';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=24';
+import { cleanTitle, parseFilename } from './namer.js?v=25';
+import { signRequest } from './sigv4.js?v=25';
+import { GENRES, songGenre, isKnownArtist } from './genres.js?v=25';
+import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=25';
+import { findArtistPicture, fetchImage } from './finder.js?v=25';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=25';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -385,11 +385,13 @@ async function publish() {
       if (m.cover) {
         const hash = hex(await crypto.subtle.digest('SHA-1', m.cover.bytes)).slice(0, 20);
         cover = `covers/${hash}.${m.cover.ext}`;
-        if (!coverSeen.has(cover)) { add.push({ key: cover, body: new Blob([m.cover.bytes], { type: m.cover.mime }), type: m.cover.mime }); coverSeen.add(cover); }
+        if (!coverSeen.has(cover)) add.push({ key: cover, body: new Blob([m.cover.bytes], { type: m.cover.mime }), type: m.cover.mime });
+        q.coverKey = cover;
       }
       const song = { id: q.id, title: m.title, artist: m.artist, artists: m.artists, credit: m.credit, album: m.album, year: m.year, genre: m.genre,
         durationSec: m.durationSec || q.out.durationSec, size: q.out.blob.size, format: ext, file, cover, addedAt: Date.now(), addedBy: state.cfg.name || '' };
       await save({ add, mutate: (j) => { if (!j.songs.some((s) => s.id === song.id)) j.songs.unshift(song); return j; } });
+      coverSeen.add(cover);
       q.status = 'done';
       q.out = null; if (q.meta) q.meta.cover = null; // free memory during big batches
       done++;
@@ -447,7 +449,7 @@ function viewUpload() {
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
 
-  const ready = state.queue.filter((q) => q.status === 'ready').length;
+  const ready = state.queue.filter((q) => q.status === 'ready' || (q.status === 'error' && q.uploadFailed && q.out)).length;
   const label = { reading: 'Reading…', converting: 'Converting…', ready: 'Ready', dup: 'Duplicate', uploading: 'Uploading…', done: 'Published', error: 'Failed' };
   const cls = { converting: 'warn', ready: 'ok', done: 'ok', dup: 'warn', error: 'bad' };
   return h('div', null,

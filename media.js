@@ -19,13 +19,16 @@ export async function toMp3(file, kbps, onProgress = () => {}) {
   const channels = Math.min(2, audio.numberOfChannels);
   const enc = new Mp3Encoder(channels, audio.sampleRate, kbps);
   const toI16 = (f) => { const o = new Int16Array(f.length); for (let i = 0; i < f.length; i++) { const v = Math.max(-1, Math.min(1, f[i])); o[i] = v < 0 ? v * 0x8000 : v * 0x7fff; } return o; };
-  const left = toI16(audio.getChannelData(0));
-  const right = channels === 2 ? toI16(audio.getChannelData(1)) : null;
+  // Long recordings use a lot of memory when decoded: refuse the monster ones instead of freezing the whole page.
+  if (audio.length > 44100 * 60 * 40) throw new Error('This file is longer than 40 minutes, too big to convert in the browser. Upload it as MP3 instead.');
+  const L = audio.getChannelData(0), R = channels === 2 ? audio.getChannelData(1) : null;
   const parts = [];
   const step = 1152 * 40;
+  const left = { length: L.length };
   for (let i = 0; i < left.length; i += step) {
-    const l = left.subarray(i, i + step);
-    const chunk = right ? enc.encodeBuffer(l, right.subarray(i, i + step)) : enc.encodeBuffer(l);
+    // converted a piece at a time, so there is no second full-size copy of the song in memory
+    const l = toI16(L.subarray(i, i + step));
+    const chunk = R ? enc.encodeBuffer(l, toI16(R.subarray(i, i + step))) : enc.encodeBuffer(l);
     if (chunk.length) parts.push(chunk);
     onProgress(Math.min(1, i / left.length));
     if ((i / step) % 8 === 0) await tick(); // keep the page responsive
