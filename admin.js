@@ -1,10 +1,10 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { cleanTitle, parseFilename } from './namer.js?v=26';
-import { signRequest } from './sigv4.js?v=26';
-import { GENRES, songGenre, isKnownArtist } from './genres.js?v=26';
-import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=26';
-import { findArtistPicture, fetchImage } from './finder.js?v=26';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=26';
+import { cleanTitle, parseFilename } from './namer.js?v=27';
+import { signRequest } from './sigv4.js?v=27';
+import { GENRES, songGenre, isKnownArtist } from './genres.js?v=27';
+import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=27';
+import { findArtistPicture, fetchImage } from './finder.js?v=27';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=27';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -386,37 +386,53 @@ async function publish() {
   render();
   let done = 0;
   const coverSeen = new Set(state.songs.map((s) => s.cover).filter(Boolean));
-  for (const q of ready) {
-    q.status = 'uploading';
-    render();
+  // Song files are uploaded one by one, but the song list (library.json) is saved once per 10 songs.
+  // Saving it after every single song meant ~6 requests per song and hit R2's one-write-per-second limit on that file.
+  let batch = [];
+  const flush = async () => {
+    if (!batch.length) return;
+    const items = batch; batch = [];
     try {
-      const ext = q.out.ext, m = q.meta;
-      m.title = clean(m.title) || q.file.name;
-      m.artists = canonNames(m.artists, ready.filter((o) => o !== q && o.status === 'done').map((o) => o.meta));
-      m.artist = m.artists[0]; m.credit = m.artists.join(', ');
-      const file = `music/${q.id}.${ext}`;
-      const add = [{ key: file, body: q.out.blob, type: ext === 'mp3' ? 'audio/mpeg' : (q.file.type || 'audio/mpeg') }];
-      let cover = null;
-      if (m.cover) {
-        const hash = hex(await crypto.subtle.digest('SHA-1', m.cover.bytes)).slice(0, 20);
-        cover = `covers/${hash}.${m.cover.ext}`;
-        if (!coverSeen.has(cover)) add.push({ key: cover, body: new Blob([m.cover.bytes], { type: m.cover.mime }), type: m.cover.mime });
-        q.coverKey = cover;
-      }
-      const song = { id: q.id, title: m.title, artist: m.artist, artists: m.artists, credit: m.credit, album: m.album, year: m.year, genre: m.genre,
-        durationSec: m.durationSec || q.out.durationSec, size: q.out.blob.size, format: ext, file, cover, addedAt: Date.now(), addedBy: state.cfg.name || '' };
-      await save({ add, mutate: (j) => { if (!j.songs.some((s) => s.id === song.id)) j.songs.unshift(song); return j; } });
-      coverSeen.add(cover);
-      q.status = 'done';
-      q.out = null; if (q.meta) q.meta.cover = null; // free memory during big batches
-      done++;
+      await save({ mutate: (j) => { for (const { song } of [...items].reverse()) if (!j.songs.some((x) => x.id === song.id)) j.songs.unshift(song); return j; } });
+      for (const { q } of items) { q.status = 'done'; q.out = null; if (q.meta) q.meta.cover = null; done++; }
     } catch (e) {
-      q.status = 'error'; q.uploadFailed = true; q.note = e.message; toast(e.message);
-      if (e.status === 403) break;
-      await new Promise((ok) => setTimeout(ok, 3000)); // let the connection recover before the next song // keys refused: no point trying the rest
+      for (const { q } of items) { q.status = 'error'; q.uploadFailed = true; q.note = e.message; }
+      toast(e.message);
+      throw e;
     }
-    render();
-  }
+  };
+  try {
+    for (const q of ready) {
+      q.status = 'uploading';
+      render();
+      try {
+        const ext = q.out.ext, m = q.meta;
+        m.title = clean(m.title) || q.file.name;
+        m.artists = canonNames(m.artists, ready.filter((o) => o !== q && o.status === 'done').map((o) => o.meta));
+        m.artist = m.artists[0]; m.credit = m.artists.join(', ');
+        const file = `music/${q.id}.${ext}`;
+        const put = (key, body, type) => s3('PUT', key, { body, type, cache: 'public, max-age=31536000, immutable' });
+        await put(file, q.out.blob, ext === 'mp3' ? 'audio/mpeg' : (q.file.type || 'audio/mpeg'));
+        let cover = null;
+        if (m.cover) {
+          const hash = hex(await crypto.subtle.digest('SHA-1', m.cover.bytes)).slice(0, 20);
+          cover = `covers/${hash}.${m.cover.ext}`;
+          if (!coverSeen.has(cover)) { await put(cover, new Blob([m.cover.bytes], { type: m.cover.mime }), m.cover.mime); coverSeen.add(cover); }
+        }
+        const song = { id: q.id, title: m.title, artist: m.artist, artists: m.artists, credit: m.credit, album: m.album, year: m.year, genre: m.genre,
+          durationSec: m.durationSec || q.out.durationSec, size: q.out.blob.size, format: ext, file, cover, addedAt: Date.now(), addedBy: state.cfg.name || '' };
+        q.status = 'saving';
+        batch.push({ q, song });
+        if (batch.length >= 10) await flush();
+      } catch (e) {
+        if (q.status !== 'error') { q.status = 'error'; q.uploadFailed = true; q.note = e.message; toast(e.message); }
+        if (e.status === 403) break; // keys refused: no point trying the rest
+        await new Promise((ok) => setTimeout(ok, 3000)); // let the connection recover before the next song
+      }
+      render();
+    }
+    try { await flush(); } catch {}
+  } finally { /* state reset below */ }
   state.publishing = false; syncWake();
   state.autoAt = 0;
   if (done) toast(`${done} song${done > 1 ? 's' : ''} published. The app sees them right away.`);
@@ -465,7 +481,7 @@ function viewUpload() {
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
 
   const ready = state.queue.filter((q) => q.status === 'ready' || (q.status === 'error' && q.uploadFailed && q.out)).length;
-  const label = { reading: 'Reading…', converting: 'Converting…', ready: 'Ready', dup: 'Duplicate', uploading: 'Uploading…', done: 'Published', error: 'Failed' };
+  const label = { reading: 'Reading…', converting: 'Converting…', ready: 'Ready', dup: 'Duplicate', uploading: 'Uploading…', saving: 'Saving…', done: 'Published', error: 'Failed' };
   const cls = { converting: 'warn', ready: 'ok', done: 'ok', dup: 'warn', error: 'bad' };
   return h('div', null,
     h('h1', null, 'Upload music'),
