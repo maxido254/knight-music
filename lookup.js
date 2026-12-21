@@ -1,7 +1,7 @@
 // Looks songs and artists up in Apple's public music catalogue (iTunes Search) to find genres and missing artist names.
-import { jsonp } from './finder.js?v=25';
-import { mapGenre } from './genres.js?v=25';
-import { splitWithCatalogue } from './namer.js?v=25';
+import { jsonp } from './finder.js?v=26';
+import { mapGenre } from './genres.js?v=26';
+import { splitWithCatalogue } from './namer.js?v=26';
 
 async function search(term, limit) {
   const d = await jsonp(`https://itunes.apple.com/search?media=music&entity=song&limit=${limit}&term=${encodeURIComponent(term)}`, 15000);

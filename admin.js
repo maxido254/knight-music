@@ -1,10 +1,10 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { cleanTitle, parseFilename } from './namer.js?v=25';
-import { signRequest } from './sigv4.js?v=25';
-import { GENRES, songGenre, isKnownArtist } from './genres.js?v=25';
-import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=25';
-import { findArtistPicture, fetchImage } from './finder.js?v=25';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=25';
+import { cleanTitle, parseFilename } from './namer.js?v=26';
+import { signRequest } from './sigv4.js?v=26';
+import { GENRES, songGenre, isKnownArtist } from './genres.js?v=26';
+import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=26';
+import { findArtistPicture, fetchImage } from './finder.js?v=26';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=26';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -286,12 +286,25 @@ const renderSoon = () => { if (!renderTimer) renderTimer = setTimeout(() => { re
 
 const withTimeout = (p, ms, msg) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error(msg)), ms); p.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); no(e); }); });
 
+// While files are being converted or uploaded, ask the computer not to go to sleep (a sleeping PC cuts the network and freezes conversions).
+let wakeLock = null;
+async function syncWake() {
+  const need = state.busy > 0 || state.publishing;
+  try {
+    if (need && !wakeLock && navigator.wakeLock && document.visibilityState === 'visible') {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!need && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => syncWake());
+
 async function addFiles(files) {
   const list = [...files].filter((f) => ALL_EXTS.includes(extOf(f.name)));
   const skipped = files.length - list.length;
   if (skipped) toast(`${skipped} file(s) skipped: not a music or video file`);
-  state.busy++;
-  try { await processFiles(list); } finally { state.busy--; autoPublishSoon(); }
+  state.busy++; syncWake();
+  try { await processFiles(list); } finally { state.busy--; syncWake(); autoPublishSoon(); }
 }
 
 async function processFiles(list) {
@@ -314,7 +327,9 @@ async function processFiles(list) {
       q.out = { blob: file, ext, durationSec: q.meta.durationSec };
       if (needsConvert) {
         q.status = 'converting'; q.note = isVideo ? 'Taking the sound out of the video…' : `Shrinking to ${state.kbps} kbps…`; render();
-        const r = await withTimeout(toMp3(file, state.kbps, (p) => { q.note = `${isVideo ? 'Converting' : 'Shrinking'}… ${Math.round(p * 100)}%`; renderSoon(); }), 4 * 60_000 + (q.meta.durationSec || 0) * 1000, 'Conversion took too long, skipped');
+        const conv = () => withTimeout(toMp3(file, state.kbps, (p) => { q.note = `${isVideo ? 'Converting' : 'Shrinking'}… ${Math.round(p * 100)}%`; renderSoon(); }), 4 * 60_000 + (q.meta.durationSec || 0) * 1000, 'Conversion took too long, skipped');
+        let r;
+        try { r = await conv(); } catch (e) { if (!/too long|took/i.test(e.message)) throw e; q.note = 'Trying again…'; render(); r = await conv(); }
         q.out = { blob: r.blob, ext: 'mp3', durationSec: r.durationSec };
         q.meta.durationSec = q.meta.durationSec || r.durationSec;
         q.note = `${fmtSize(file.size)} → ${fmtSize(r.blob.size)}`;
@@ -367,7 +382,7 @@ async function publish() {
   state.queue.forEach((q) => { if (q.status === 'error' && q.out && q.meta && q.uploadFailed) q.status = 'ready'; });
   const ready = state.queue.filter((q) => q.status === 'ready');
   if (!ready.length || state.publishing) return;
-  state.publishing = true;
+  state.publishing = true; syncWake();
   render();
   let done = 0;
   const coverSeen = new Set(state.songs.map((s) => s.cover).filter(Boolean));
@@ -402,7 +417,7 @@ async function publish() {
     }
     render();
   }
-  state.publishing = false;
+  state.publishing = false; syncWake();
   state.autoAt = 0;
   if (done) toast(`${done} song${done > 1 ? 's' : ''} published. The app sees them right away.`);
   render();
