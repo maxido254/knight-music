@@ -1,10 +1,10 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { cleanTitle, parseFilename } from './namer.js?v=23';
-import { signRequest } from './sigv4.js?v=23';
-import { GENRES, songGenre, isKnownArtist } from './genres.js?v=23';
-import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=23';
-import { findArtistPicture, fetchImage } from './finder.js?v=23';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=23';
+import { cleanTitle, parseFilename } from './namer.js?v=24';
+import { signRequest } from './sigv4.js?v=24';
+import { GENRES, songGenre, isKnownArtist } from './genres.js?v=24';
+import { artistGenreOnline, artistForTitle, splitNameOnline } from './lookup.js?v=24';
+import { findArtistPicture, fetchImage } from './finder.js?v=24';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=24';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -107,9 +107,11 @@ async function s3(method, key, { body, type, cache, query, ifMatch, ifNoneMatch 
       r = await fetch(url, { method, headers, body });
       if ((r.status === 429 || r.status >= 500) && attempt < 3) { await new Promise((ok) => setTimeout(ok, 1000 * 2 ** attempt)); continue; }
       break;
-    } catch {
-      if (attempt >= 3) throw new Error('Could not reach R2 (network dropped or R2 was busy). Your files are still here: press Publish again. If it keeps happening, check the Account ID and the bucket CORS rule.');
-      await new Promise((ok) => setTimeout(ok, 1000 * 2 ** attempt));
+    } catch (e) {
+      // Internet gone (wifi dropped, laptop slept): wait for it to come back instead of failing every song.
+      if (!navigator.onLine) await new Promise((ok) => { const f = () => { removeEventListener('online', f); ok(); }; addEventListener('online', f); setTimeout(f, 120000); });
+      if (attempt >= 5) throw new Error(`Could not reach R2 (${navigator.onLine ? 'R2 or the network was busy' : 'no internet'}; ${e?.message || 'fetch failed'}). Your files are kept: press Publish again.`);
+      await new Promise((ok) => setTimeout(ok, 1500 * 2 ** Math.min(attempt, 4)));
     }
   }
   if (!r.ok && !(method === 'GET' && r.status === 404)) {
@@ -361,6 +363,8 @@ function autoPublishSoon() {
 }
 
 async function publish() {
+  // Songs that failed while uploading (network, R2 busy) are tried again too.
+  state.queue.forEach((q) => { if (q.status === 'error' && q.out && q.meta && q.uploadFailed) q.status = 'ready'; });
   const ready = state.queue.filter((q) => q.status === 'ready');
   if (!ready.length || state.publishing) return;
   state.publishing = true;
@@ -387,10 +391,12 @@ async function publish() {
         durationSec: m.durationSec || q.out.durationSec, size: q.out.blob.size, format: ext, file, cover, addedAt: Date.now(), addedBy: state.cfg.name || '' };
       await save({ add, mutate: (j) => { if (!j.songs.some((s) => s.id === song.id)) j.songs.unshift(song); return j; } });
       q.status = 'done';
+      q.out = null; if (q.meta) q.meta.cover = null; // free memory during big batches
       done++;
     } catch (e) {
-      q.status = 'error'; q.note = e.message; toast(e.message);
-      if (e.status === 403) break; // keys refused: no point trying the rest
+      q.status = 'error'; q.uploadFailed = true; q.note = e.message; toast(e.message);
+      if (e.status === 403) break;
+      await new Promise((ok) => setTimeout(ok, 3000)); // let the connection recover before the next song // keys refused: no point trying the rest
     }
     render();
   }
@@ -398,6 +404,10 @@ async function publish() {
   state.autoAt = 0;
   if (done) toast(`${done} song${done > 1 ? 's' : ''} published. The app sees them right away.`);
   render();
+  if (state.auto && state.queue.some((q) => q.status === 'error' && q.uploadFailed) && (state.retryRounds = (state.retryRounds || 0) + 1) <= 6) {
+    toast('Some songs did not upload. Trying again in 30 seconds…');
+    clearTimeout(autoTimer); autoTimer = setTimeout(() => publish(), 30000); // network/R2 hiccup: try the leftovers again
+  } else if (!state.queue.some((q) => q.status === 'error' && q.uploadFailed)) state.retryRounds = 0;
   if (done) autoPublishSoon(); // more files may have finished while this batch was uploading
 }
 
