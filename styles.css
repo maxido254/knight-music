@@ -81,3 +81,4 @@ body.has-player #toasts{bottom:100px}
 .find img{width:56px;height:56px;border-radius:50%;object-fit:cover;background:var(--bg)}
 .find input{width:18px;height:18px}
 #welcome{color:var(--muted,#aaa);font-size:14px}
+#sorting{padding:8px 20px;font-size:13px;color:var(--mute);border-bottom:1px solid var(--line)}

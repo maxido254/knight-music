@@ -41,6 +41,8 @@ export function mapGenre(raw) {
   if (g.includes('dancehall')) return 'Dancehall';
   if (g.includes('reggae')) return 'Reggae';
   if (g.includes('amapiano')) return 'Amapiano';
+  if (g.includes('genge')) return 'Gengetone';
+  if (g.includes('bongo')) return 'Bongo';
   if (g.includes('afro') || g.includes('african')) return 'Afrobeats';
   if (g.includes('hip') || g.includes('rap')) return 'Hip hop';
   if (/r&b|rnb|soul/.test(g)) return 'R&B';
