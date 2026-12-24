@@ -1,16 +1,18 @@
 // Sorts songs that have no genre, one artist at a time, and saves as it goes. No buttons needed.
 // Asks Wikipedia, Wikidata, MusicBrainz, TheAudioDB and Deezer. Only sets a genre it actually found.
-import { jsonp } from './finder.js?v=29';
-import { songGenre, mapGenre } from './genres.js?v=29';
-import { splitNames } from './namer.js?v=29';
+import { jsonp } from './finder.js?v=30';
+import { songGenre, mapGenre, localGenre } from './genres.js?v=30';
+import { splitNames } from './namer.js?v=30';
 
-const TRIED = 'kn_nogenre2';           // artists nobody knows: look again after two weeks
+const TRIED = 'kn_nogenre3';           // artists nobody knows: look again after two weeks
 const AGAIN = 14 * 24 * 3600 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const readTried = () => { try { return JSON.parse(localStorage.getItem(TRIED)) || {}; } catch { return {}; } };
 const writeTried = (t) => { try { localStorage.setItem(TRIED, JSON.stringify(t)); } catch {} };
-export const forgetTried = () => writeTried({});
+const readChecked = () => { try { return JSON.parse(localStorage.getItem('kn_checked')) || {}; } catch { return {}; } };
+const writeChecked = (t) => { try { localStorage.setItem('kn_checked', JSON.stringify(t)); } catch {} };
+export const forgetTried = () => { writeTried({}); writeChecked({}); };
 
 const useful = (g) => (g && g !== 'Other' ? g : '');
 const top = (list) => {
@@ -31,10 +33,12 @@ const getJson = async (url) => {
 };
 const MUSIC = /singer|rapper|musician|band\b|music|vocalist|songwriter|record producer|\bdj\b|deejay|recording artist|choir/i;
 
+const kenyans = new Set();              // artists a source says are Kenyan
+
 // Genre words in the order an article would use them. The first one mentioned wins.
 const WORDS = [
   [/gengetone|\bgenge\b/i, 'Gengetone'], [/bongo flava|bongo fleva/i, 'Bongo'], [/gospel|christian music|worship/i, 'Gospel'],
-  [/amapiano/i, 'Amapiano'], [/dancehall/i, 'Dancehall'], [/reggae/i, 'Reggae'], [/afrobeats?|afro-?pop|afro-?fusion/i, 'Afrobeats'],
+  [/amapiano/i, 'Amapiano'], [/\bdrill\b/i, 'Drill'], [/dancehall/i, 'Dancehall'], [/reggae/i, 'Reggae'], [/afrobeats?|afro-?pop|afro-?fusion/i, 'Afrobeats'],
   [/hip[ -]?hop|rapper|\brap\b|drill music/i, 'Hip hop'], [/r&b|rhythm and blues|\bsoul\b/i, 'R&B'], [/\brock band|rock music|\brock\b/i, 'Rock'],
   [/\bpop\b/i, 'Pop'],
 ];
@@ -47,6 +51,7 @@ async function fromWikipedia(name, key) {
     return (t === k || t.startsWith(`${k} (`) || t.startsWith(`${k}(`)) && MUSIC.test(p.extract || '');
   });
   if (!page) return '';
+  if (/kenyan/i.test(page.extract.slice(0, 300))) kenyans.add(k);
   const text = page.extract.slice(0, 600);
   const hits = WORDS.map(([re, g]) => [text.search(re), g]).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0]);
   return hits[0]?.[1] || '';
@@ -68,6 +73,7 @@ async function fromMusicBrainz(name, key) {
   const q = `artist:"${name.replace(/["\\]/g, ' ')}"`;
   const d = await getJson(`https://musicbrainz.org/ws/2/artist/?fmt=json&limit=3&query=${enc(q)}`);
   const hit = (d.artists || []).find((a) => key(a.name) === key(name));
+  if (hit?.country === 'KE') kenyans.add(key(name));
   const tags = [...(hit?.tags || [])].sort((a, b) => b.count - a.count);
   return top(tags.map((t) => useful(mapGenre(t.name))));
 }
@@ -101,8 +107,10 @@ async function lookUp(name, key) {
     const g = r.status === 'fulfilled' ? r.value : '';
     if (g) votes[g] = (votes[g] || 0) + SOURCES[i][1] * (g === 'Pop' || g === 'Afrobeats' ? 0.6 : 1);
   });
+  let genre = Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  if (kenyans.has(key(name)) && ['Pop', 'Afrobeats', 'R&B'].includes(genre)) genre = 'Kenyan Pop';
   return {
-    genre: Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] || '',
+    genre,
     answered: results.filter((r) => r.status === 'fulfilled').length,
   };
 }
@@ -116,14 +124,26 @@ export async function autoSort(opts) {
   running = true;
   const { songs, artistsOf, key, save, show, busy } = opts;
   try {
+    // Kenyan styles and love songs need no lookup: fix those first, including ones filed under a broad genre.
+    const relabel = (s) => s.catBy !== 'admin' && localGenre(s) && s.category !== localGenre(s);
+    const wrong = songs().filter(relabel).length;
+    if (wrong) {
+      show(`Moving ${wrong} song${wrong === 1 ? '' : 's'} to Kenyan genres and love songs…`);
+      await save((j) => { for (const s of j.songs) if (relabel(s)) s.category = localGenre(s); return j; });
+    }
+
     const tried = readTried(), now = Date.now();
+    const checked = readChecked();
+    // Songs already under a broad genre get one more look, in case the artist is Kenyan or does drill or gengetone.
+    const broad = (s) => s.catBy !== 'admin' && ['Hip hop', 'Afrobeats', 'Pop', 'R&B'].includes(s.category);
     const todo = new Map();
     for (const s of songs()) {
-      if (songGenre(s)) continue;
+      const blank = !songGenre(s);
+      if (!blank && !broad(s)) continue;
       const a = artistsOf(s)[0], k = a ? key(a) : '';
-      if (k && k !== 'unknown artist' && !(now - tried[k] < AGAIN)) todo.set(k, a);
+      if (k && k !== 'unknown artist' && !(now - tried[k] < AGAIN) && (blank || !checked[k])) todo.set(k, a);
     }
-    if (!todo.size) return;
+    if (!todo.size) { if (wrong) { show('Genres sorted.'); await sleep(8000); show(''); } return; }
 
     const found = new Map();
     let i = 0, sorted = 0, netFails = 0;
@@ -132,9 +152,9 @@ export async function autoSort(opts) {
       const batch = new Map(found);
       await save((j) => {
         for (const s of j.songs) {
-          if (s.category || songGenre(s)) continue;
           const g = batch.get(key(artistsOf(s)[0] || ''));
-          if (g) s.category = g;
+          if (!g || s.catBy === 'admin') continue;
+          if (!songGenre(s) || (broad(s) && ['Kenyan Pop', 'Drill', 'Gengetone'].includes(g))) s.category = g;
         }
         return j;
       });
@@ -146,6 +166,7 @@ export async function autoSort(opts) {
       while (busy()) await sleep(5000);
       show(`Sorting genres: ${++i} of ${todo.size} artists · ${name}`);
       const { genre, answered } = await lookUp(name, key);
+      if (answered >= 3) { checked[k] = 1; writeChecked(checked); }
       if (genre) { found.set(k, genre); netFails = 0; show(`Sorting genres: ${i} of ${todo.size} · ${name} → ${genre}`); }
       else if (answered >= 3) { tried[k] = now; writeTried(tried); netFails = 0; }
       else if (!answered && ++netFails >= 8) { show('Genre sorting paused: the music sites are not answering. It will try again next time.'); break; }

@@ -1,5 +1,5 @@
 // Same rules as the phone app, so the site shows the genre the app will use.
-export const GENRES = ['Gospel', 'Afrobeats', 'Amapiano', 'Hip hop', 'R&B', 'Pop', 'Reggae', 'Dancehall', 'Bongo', 'Gengetone', 'Rock', 'Other'];
+export const GENRES = ['Gospel', 'Afrobeats', 'Amapiano', 'Hip hop', 'R&B', 'Pop', 'Reggae', 'Dancehall', 'Bongo', 'Gengetone', 'Drill', 'Kenyan Pop', 'Love songs', 'Rock', 'Other'];
 const gospelTag = /gospel|christian|worship|praise|hymn|spiritual|inspirational|church/;
 const gospelWords = /\b(jesus|yesu|mungu|worship|praise|hallelujah|halleluyah|hosanna|jehovah|yahweh|christ|gospel)\b/;
 
@@ -12,7 +12,32 @@ for (const [genre, names] of Object.entries({
   Reggae: ['Chronixx'],
 })) for (const n of names) KNOWN[strip(n)] = genre;
 
+// Kenyan styles come before the broad genres a music site would give.
+const LOCAL = {};
+for (const [genre, names] of Object.entries({
+  Drill: ['Buruklyn Boyz', 'Wakadinali'],
+  Gengetone: ['Sailors', 'Sailors Gang', 'Sailors 254', 'Boondocks Gang', 'Rico Gang', 'Zzero Sufuri', 'Mbogi Genje', 'Ssaru', 'Gwaash',
+    'Spoiler 4t3', 'YBW Smith', 'Ethic', 'Ethic Entertainment', 'Ochungulo', 'Ochungulo Family', 'Father Moh', 'Ranz Cooby'],
+  'Kenyan Pop': ['Sauti Sol', 'Bensoul', 'Nyashinski', 'Otile Brown', 'Nadia Mukami', 'Bahati', 'Willy Paul', 'Arrow Bwoy', 'Masauti', 'Savara',
+    'Bien', 'Chimano', 'Jovial', 'Nviiri', 'Nviiri the Storyteller', 'Tanasha Donna', 'Nikita Kering', 'Fena Gitu', 'Akothee'],
+})) for (const n of names) LOCAL[strip(n)] = genre;
+const loveWords = /\b(love|loves|loved|lover|lovers|loving|mapenzi|penzi|upendo|nakupenda|moyo|valentine|sweetheart)\b/;
+
+/** A Kenyan style or love song, from the artist or the title. "" when neither says so. */
+export function localGenre(s) {
+  const title = String(s.title || '').toLowerCase();
+  if (s.category === 'Gospel' || gospelWords.test(title) || gospelTag.test(String(s.genre || '').toLowerCase())) return '';
+  const mine = [s.artist, ...(s.artists || [])].map((a) => LOCAL[strip(a)]).find(Boolean);
+  if (mine === 'Drill' || /\bdrill\b/.test(title)) return 'Drill';
+  if (mine === 'Gengetone' || /\bgengetone\b/.test(title)) return 'Gengetone';
+  if (loveWords.test(title)) return 'Love songs';
+  return mine || '';
+}
+
 export function songGenre(s) {
+  if (s.catBy === 'admin' && s.category) return s.category;
+  const local = localGenre(s);
+  if (local) return local;
   if (s.category) return s.category;
   for (const a of [s.artist, ...(s.artists || [])]) if (KNOWN[strip(a)]) return KNOWN[strip(a)];
   const tag = String(s.genre || '').toLowerCase();
@@ -20,6 +45,7 @@ export function songGenre(s) {
   if (!tag.trim()) return '';
   if (tag.includes('afro')) return 'Afrobeats';
   if (tag.includes('amapiano')) return 'Amapiano';
+  if (tag.includes('drill')) return 'Drill';
   if (tag.includes('hip') || tag.includes('rap')) return 'Hip hop';
   if (/r&b|rnb|soul/.test(tag)) return 'R&B';
   if (tag.includes('dancehall')) return 'Dancehall';
@@ -44,6 +70,7 @@ export function mapGenre(raw) {
   if (g.includes('genge')) return 'Gengetone';
   if (g.includes('bongo')) return 'Bongo';
   if (g.includes('afro') || g.includes('african')) return 'Afrobeats';
+  if (g.includes('drill')) return 'Drill';
   if (g.includes('hip') || g.includes('rap')) return 'Hip hop';
   if (/r&b|rnb|soul/.test(g)) return 'R&B';
   if (g.includes('rock') || g.includes('alternative')) return 'Rock';
