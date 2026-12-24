@@ -1,11 +1,11 @@
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { cleanTitle, parseFilename } from './namer.js?v=28';
-import { signRequest } from './sigv4.js?v=28';
-import { GENRES, songGenre } from './genres.js?v=28';
-import { autoSort, forgetTried } from './sorter.js?v=28';
-import { splitNameOnline } from './lookup.js?v=28';
-import { findArtistPicture, fetchImage } from './finder.js?v=28';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=28';
+import { cleanTitle, parseFilename } from './namer.js?v=29';
+import { signRequest } from './sigv4.js?v=29';
+import { GENRES, songGenre } from './genres.js?v=29';
+import { autoSort, forgetTried } from './sorter.js?v=29';
+import { splitNameOnline } from './lookup.js?v=29';
+import { findArtistPicture, fetchImage } from './finder.js?v=29';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=29';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];

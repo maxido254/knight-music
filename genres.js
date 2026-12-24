@@ -33,7 +33,7 @@ export function songGenre(s) {
 
 export const isKnownArtist = (name) => !!KNOWN[strip(name)];
 
-/** Turns a genre name from an online catalogue (iTunes) into one of ours. */
+/** Turns a genre name from an online catalogue into one of ours. */
 export function mapGenre(raw) {
   const g = String(raw || '').toLowerCase();
   if (!g) return '';

@@ -1,10 +1,10 @@
 // Sorts songs that have no genre, one artist at a time, and saves as it goes. No buttons needed.
-// Looks in Apple's music catalogue first, then in MusicBrainz. Only sets a genre it actually found.
-import { jsonp } from './finder.js?v=28';
-import { songGenre, mapGenre } from './genres.js?v=28';
-import { splitNames } from './namer.js?v=28';
+// Asks Wikipedia, Wikidata, MusicBrainz, TheAudioDB and Deezer. Only sets a genre it actually found.
+import { jsonp } from './finder.js?v=29';
+import { songGenre, mapGenre } from './genres.js?v=29';
+import { splitNames } from './namer.js?v=29';
 
-const TRIED = 'kn_nogenre';           // artists nobody knows: look again after two weeks
+const TRIED = 'kn_nogenre2';           // artists nobody knows: look again after two weeks
 const AGAIN = 14 * 24 * 3600 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -19,22 +19,92 @@ const top = (list) => {
   return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
 };
 
-async function fromApple(name, key) {
-  const d = await jsonp(`https://itunes.apple.com/search?media=music&entity=song&limit=25&term=${encodeURIComponent(name)}`, 15000);
+const enc = encodeURIComponent;
+const getJson = async (url) => {
+  const stop = new AbortController();
+  const t = setTimeout(() => stop.abort(), 12000);
+  try {
+    const r = await fetch(url, { signal: stop.signal });
+    if (!r.ok) throw new Error(`${r.status}`);
+    return await r.json();
+  } finally { clearTimeout(t); }
+};
+const MUSIC = /singer|rapper|musician|band\b|music|vocalist|songwriter|record producer|\bdj\b|deejay|recording artist|choir/i;
+
+// Genre words in the order an article would use them. The first one mentioned wins.
+const WORDS = [
+  [/gengetone|\bgenge\b/i, 'Gengetone'], [/bongo flava|bongo fleva/i, 'Bongo'], [/gospel|christian music|worship/i, 'Gospel'],
+  [/amapiano/i, 'Amapiano'], [/dancehall/i, 'Dancehall'], [/reggae/i, 'Reggae'], [/afrobeats?|afro-?pop|afro-?fusion/i, 'Afrobeats'],
+  [/hip[ -]?hop|rapper|\brap\b|drill music/i, 'Hip hop'], [/r&b|rhythm and blues|\bsoul\b/i, 'R&B'], [/\brock band|rock music|\brock\b/i, 'Rock'],
+  [/\bpop\b/i, 'Pop'],
+];
+
+async function fromWikipedia(name, key) {
+  const d = await getJson(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${enc(name + ' musician')}&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&exlimit=5`);
   const k = key(name);
-  // the artist has to be one of the credited names, not just part of another name
-  const mine = (d.results || []).filter((r) => key(r.artistName) === k || splitNames(r.artistName || '').some((n) => key(n) === k));
-  return top(mine.map((r) => useful(mapGenre(r.primaryGenreName))));
+  const page = Object.values(d.query?.pages || {}).sort((a, b) => a.index - b.index).find((p) => {
+    const t = key(p.title);
+    return (t === k || t.startsWith(`${k} (`) || t.startsWith(`${k}(`)) && MUSIC.test(p.extract || '');
+  });
+  if (!page) return '';
+  const text = page.extract.slice(0, 600);
+  const hits = WORDS.map(([re, g]) => [text.search(re), g]).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0]);
+  return hits[0]?.[1] || '';
+}
+
+async function fromWikidata(name, key) {
+  const base = 'https://www.wikidata.org/w/api.php?format=json&origin=*';
+  const found = await getJson(`${base}&action=wbsearchentities&language=en&type=item&limit=5&search=${enc(name)}`);
+  const hit = (found.search || []).find((e) => key(e.label || '') === key(name) && MUSIC.test(e.description || ''));
+  if (!hit) return '';
+  const d = await getJson(`${base}&action=wbgetentities&props=claims&ids=${hit.id}`);
+  const ids = (d.entities?.[hit.id]?.claims?.P136 || []).map((c) => c.mainsnak?.datavalue?.value?.id).filter(Boolean).slice(0, 6);
+  if (!ids.length) return '';
+  const l = await getJson(`${base}&action=wbgetentities&props=labels&languages=en&ids=${ids.join('|')}`);
+  return top(ids.map((id) => useful(mapGenre(l.entities?.[id]?.labels?.en?.value))));
 }
 
 async function fromMusicBrainz(name, key) {
   const q = `artist:"${name.replace(/["\\]/g, ' ')}"`;
-  const r = await fetch(`https://musicbrainz.org/ws/2/artist/?fmt=json&limit=3&query=${encodeURIComponent(q)}`);
-  if (!r.ok) throw new Error(`MusicBrainz ${r.status}`);
-  const hit = ((await r.json()).artists || []).find((a) => key(a.name) === key(name));
+  const d = await getJson(`https://musicbrainz.org/ws/2/artist/?fmt=json&limit=3&query=${enc(q)}`);
+  const hit = (d.artists || []).find((a) => key(a.name) === key(name));
   const tags = [...(hit?.tags || [])].sort((a, b) => b.count - a.count);
-  for (const t of tags) { const g = useful(mapGenre(t.name)); if (g) return g; }
-  return '';
+  return top(tags.map((t) => useful(mapGenre(t.name))));
+}
+
+async function fromAudioDb(name, key) {
+  const d = await getJson(`https://www.theaudiodb.com/api/v1/json/123/search.php?s=${enc(name)}`);
+  const a = (d.artists || []).find((x) => key(x.strArtist || '') === key(name));
+  return a ? useful(mapGenre(a.strGenre)) || useful(mapGenre(a.strStyle)) : '';
+}
+
+const DEEZER = { 116: 'Hip hop', 132: 'Pop', 144: 'Reggae', 152: 'Rock', 165: 'R&B', 169: 'R&B', 186: 'Gospel', 2: 'Afrobeats' };
+const deezer = async (path) => {
+  const d = await jsonp(`https://api.deezer.com/${path}`, 12000);
+  if (d.error) throw new Error('Deezer is busy');
+  return d.data || [];
+};
+async function fromDeezer(name, key) {
+  const hit = (await deezer(`search/artist?limit=10&q=${enc(name)}`)).find((a) => key(a.name) === key(name));
+  if (!hit) return '';
+  return top((await deezer(`artist/${hit.id}/albums?limit=50`)).map((al) => DEEZER[al.genre_id]));
+}
+
+// Written descriptions are the most telling; "African Music" or "Pop" from a shop catalogue says the least.
+const SOURCES = [[fromWikipedia, 3], [fromWikidata, 2.5], [fromMusicBrainz, 2.5], [fromAudioDb, 2], [fromDeezer, 1.5]];
+
+/** Asks every source at once and takes the genre with the most support. */
+async function lookUp(name, key) {
+  const results = await Promise.allSettled(SOURCES.map(([ask]) => ask(name, key)));
+  const votes = {};
+  results.forEach((r, i) => {
+    const g = r.status === 'fulfilled' ? r.value : '';
+    if (g) votes[g] = (votes[g] || 0) + SOURCES[i][1] * (g === 'Pop' || g === 'Afrobeats' ? 0.6 : 1);
+  });
+  return {
+    genre: Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] || '',
+    answered: results.filter((r) => r.status === 'fulfilled').length,
+  };
 }
 
 let running = false;
@@ -56,7 +126,7 @@ export async function autoSort(opts) {
     if (!todo.size) return;
 
     const found = new Map();
-    let i = 0, sorted = 0, appleFails = 0, netFails = 0;
+    let i = 0, sorted = 0, netFails = 0;
     const flush = async () => {
       if (!found.size) return;
       const batch = new Map(found);
@@ -75,23 +145,15 @@ export async function autoSort(opts) {
     for (const [k, name] of todo) {
       while (busy()) await sleep(5000);
       show(`Sorting genres: ${++i} of ${todo.size} artists · ${name}`);
-      let genre = '', answered = false;
-      if (appleFails < 5) {
-        try { genre = await fromApple(name, key); answered = true; appleFails = 0; } catch { appleFails++; }
-      }
-      if (!genre) {
-        try { genre = await fromMusicBrainz(name, key); answered = true; } catch {}
-      }
+      const { genre, answered } = await lookUp(name, key);
       if (genre) { found.set(k, genre); netFails = 0; show(`Sorting genres: ${i} of ${todo.size} · ${name} → ${genre}`); }
-      else if (answered) { tried[k] = now; writeTried(tried); netFails = 0; }
-      else if (++netFails >= 8) { show('Genre sorting paused: the music catalogues are not answering. It will try again next time.'); break; }
+      else if (answered >= 3) { tried[k] = now; writeTried(tried); netFails = 0; }
+      else if (!answered && ++netFails >= 8) { show('Genre sorting paused: the music sites are not answering. It will try again next time.'); break; }
       if (found.size >= 5) await flush();
-      // Apple allows about 20 lookups a minute
-      await sleep(appleFails ? 1500 : 3200);
-      if (appleFails === 5) { show('Apple’s catalogue is not answering, trying again in a minute…'); await sleep(60000); appleFails = 4; }
+      await sleep(1200); // MusicBrainz asks for no more than one request a second
     }
     await flush();
-    if (netFails < 8) { show(`Genres sorted for ${sorted} artist${sorted === 1 ? '' : 's'}. The rest are not in the catalogues.`); await sleep(15000); show(''); }
+    if (netFails < 8) { show(`Genres sorted for ${sorted} artist${sorted === 1 ? '' : 's'}. The rest are not listed anywhere it looked.`); await sleep(15000); show(''); }
   } catch (e) {
     show(`Genre sorting stopped: ${e.message}. It will try again next time.`);
   } finally {
