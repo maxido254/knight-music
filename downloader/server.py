@@ -2,7 +2,7 @@
 import hmac, json, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import mutagen
 import yt_dlp
@@ -10,27 +10,33 @@ import yt_dlp
 PORT = 8765
 PASSWORD = ''  # set by app.py
 ALLOWED = {'https://maxido254.github.io'}
-MAX_PLAYLIST = 50
+MAX_LIST = 100      # most songs shown for one search or playlist
 BUSY = threading.Semaphore(1)  # one download at a time keeps the laptop usable
 BASE = {'quiet': True, 'noprogress': True, 'allowed_extractors': ['default', '-generic']}  # known sites only
 
 
-def target(query, site='youtube'):
+def target(query, site='youtube', count=1):
     """A link is used as it is; anything else is a search."""
     query = str(query or '').strip()
     if not query:
         raise ValueError('Type a song name or paste a link')
-    return query if query.startswith(('https://', 'http://')) else f"{'scsearch1' if site == 'soundcloud' else 'ytsearch1'}:{query}"
+    return query if query.startswith(('https://', 'http://')) else f"{'scsearch' if site == 'soundcloud' else 'ytsearch'}{count}:{query}"
 
 
 def list_songs(query, playlist, site):
     opts = {**BASE, 'extract_flat': 'in_playlist', 'noplaylist': not playlist,
-            'playlistend': MAX_PLAYLIST}
+            'playlistend': MAX_LIST}
     with yt_dlp.YoutubeDL(opts) as y:
-        info = y.extract_info(target(query, site), download=False)
+        info = y.extract_info(target(query, site, MAX_LIST), download=False)
     entries = info['entries'] if 'entries' in info else [info]
-    out = [{'url': e.get('webpage_url') or e.get('url'), 'title': e.get('title') or e.get('url')}
-           for e in entries if e]
+    out = []
+    for e in entries:
+        url = e and (e.get('webpage_url') or e.get('url'))
+        if not url or (e.get('duration') or 0) >= 1500 or e.get('live_status') == 'is_live':
+            continue  # long mixes and live streams cannot be downloaded
+        slug = unquote(url.split('?')[0].rstrip('/').rsplit('/', 1)[-1]).replace('-', ' ')
+        out.append({'url': url, 'title': e.get('title') or slug, 'duration': int(e.get('duration') or 0),
+                    'by': e.get('channel') or e.get('uploader') or ''})
     if not out:
         raise ValueError('Nothing found')
     return out

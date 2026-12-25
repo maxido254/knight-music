@@ -14,7 +14,7 @@ Open the app and press **Start**. Keep it open, keep the laptop plugged in and o
 A new address can take up to 10 minutes to work the first time.
 
 ## For admins
-Open the admin page, tap **Download**, fill in **Server settings** once, then type a song name or paste a link.
+Open the admin page, tap **Download**, fill in **Server settings** once, then search an artist or song (or paste a link), tick the songs you want and press Download selected.
 
 ## If downloads stop working
 On GitHub open **Actions → Build Windows downloader → Run workflow**, wait for it to finish, then download the zip again. This updates yt-dlp.
