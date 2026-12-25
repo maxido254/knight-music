@@ -1,11 +1,12 @@
+import { songKey, duplicateGroups } from './dupes.js?v=32';
 import { parseBlob, selectCover } from './vendor/music-metadata.js';
-import { cleanTitle, parseFilename } from './namer.js?v=31';
-import { signRequest } from './sigv4.js?v=31';
-import { GENRES, songGenre } from './genres.js?v=31';
-import { autoSort, forgetTried } from './sorter.js?v=31';
-import { splitNameOnline } from './lookup.js?v=31';
-import { findArtistPicture, fetchImage } from './finder.js?v=31';
-import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=31';
+import { cleanTitle, parseFilename } from './namer.js?v=32';
+import { signRequest } from './sigv4.js?v=32';
+import { GENRES, songGenre } from './genres.js?v=32';
+import { autoSort, forgetTried } from './sorter.js?v=32';
+import { splitNameOnline } from './lookup.js?v=32';
+import { findArtistPicture, fetchImage } from './finder.js?v=32';
+import { VIDEO_EXTS, toMp3, shrinkImage, videoFrame, generatedCover } from './media.js?v=32';
 
 const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'aiff', 'aif'];
 const ALL_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
@@ -344,12 +345,56 @@ async function processFiles(list) {
       if (!coverBytes) coverBytes = await generatedCover(q.meta.title, q.meta.artist);
       q.meta.cover = { bytes: coverBytes, ext: 'jpg', mime: 'image/jpeg' };
       q.status = 'ready';
+      if (sameName(q)) { q.status = 'dup'; q.named = true; q.note = 'A song with this name and artist is already here'; }
     } catch (e) {
       q.status = 'error';
       q.note = e.message || 'Could not read this file';
     }
     render();
   }
+}
+
+/** Is this queued song already in the library, or earlier in the queue, under the same name and artist? */
+function sameName(q) {
+  const k = songKey(q.meta);
+  if (!k) return false;
+  const before = state.queue.slice(0, state.queue.indexOf(q)).filter((o) => o.meta && ['ready', 'uploading', 'saving', 'done'].includes(o.status));
+  return state.songs.some((s) => s.id !== q.id && songKey(s) === k) || before.some((o) => songKey(o.meta) === k);
+}
+
+function duplicatesDialog() {
+  const dlg = $('#dlg');
+  const picks = [];
+  const groups = duplicateGroups(state.songs).map(([keep, ...rest]) => h('div', { class: 'mt' },
+    h('div', { class: 't' }, `${keep.title} · ${keep.credit || keep.artist}`),
+    h('div', { class: 'm' }, `Keeping the first one (${fmtDur(keep.durationSec)}, added ${fmtDate(keep.addedAt)})`),
+    rest.map((x) => {
+      // Very different lengths usually mean a different version, so those are not ticked for you.
+      const close = Math.abs((x.durationSec || 0) - (keep.durationSec || 0)) <= 15;
+      const box = h('input', { type: 'checkbox', checked: close });
+      picks.push({ song: x, box });
+      return h('label', { class: 'chk' }, box, ` Delete the copy: ${fmtDur(x.durationSec)}, added ${fmtDate(x.addedAt)}${close ? '' : ' (length differs, check first)'}`);
+    })));
+  const del = h('button', { class: 'btn danger', onclick: async () => {
+    const gone = picks.filter((p) => p.box.checked).map((p) => p.song);
+    if (!gone.length) return dlg.close();
+    del.disabled = true; del.textContent = 'Deleting…';
+    const ids = new Set(gone.map((x) => x.id));
+    const stays = state.songs.filter((x) => !ids.has(x.id));
+    const used = new Set([...stays.flatMap((x) => [x.file, x.cover]), ...Object.values(state.images)]);
+    try {
+      await save({
+        remove: [...new Set(gone.flatMap((x) => [x.file, x.cover]).filter((k) => k && !used.has(k)))],
+        mutate: (j) => { j.songs = j.songs.filter((x) => !ids.has(x.id)); return j; },
+      });
+      state.songs = stays;
+      toast(`${gone.length} duplicate${gone.length === 1 ? '' : 's'} deleted`);
+      dlg.close(); render();
+    } catch (e) { toast(e.message); del.disabled = false; del.textContent = 'Delete ticked copies'; }
+  } }, 'Delete ticked copies');
+  dlg.replaceChildren(h('h2', null, 'Duplicate songs'), ...groups,
+    h('div', { class: 'row mt' }, del, h('button', { class: 'btn', onclick: () => dlg.close() }, 'Cancel')));
+  dlg.showModal();
 }
 
 function pickImage() {
@@ -405,6 +450,7 @@ async function publish() {
   };
   try {
     for (const q of ready) {
+      if (!q.named && sameName(q)) { q.status = 'dup'; q.named = true; q.note = 'A song with this name and artist is already here'; render(); continue; }
       q.status = 'uploading';
       render();
       try {
@@ -512,6 +558,7 @@ function viewUpload() {
           q.status === 'ready' ? h('div', { class: 'm' }, `${fmtDur(q.meta.durationSec)} · ${fmtSize((q.out?.blob || q.file).size)}`) : null,
           q.note ? h('div', { class: 'm' }, q.note) : null),
         q.status === 'ready' ? h('button', { class: 'btn', onclick: () => changeQueueCover(q) }, q.customCover ? 'Cover ✓' : 'Change cover') : null,
+        q.status === 'dup' && q.named ? h('button', { class: 'btn sm', onclick: () => { q.status = 'ready'; q.note = ''; render(); } }, 'Upload anyway') : null,
         h('span', { class: `tag ${cls[q.status] || ''}` }, label[q.status]))),
       h('div', { class: 'row mt' },
         state.auto && state.autoAt && !state.publishing ? h('span', { class: 'm' }, 'Publishing automatically in a few seconds… ') : null,
@@ -542,7 +589,9 @@ function viewSongs() {
   const list = state.songs.filter((s) => !q || `${s.title} ${s.credit || ''} ${artistsOf(s).join(' ')} ${s.album}`.toLowerCase().includes(q));
   const search = h('input', { type: 'search', placeholder: 'Search songs, artists, albums', value: state.filter, oninput: (e) => { state.filter = e.target.value; render(); $('#main input[type=search]').focus(); } });
   return h('div', null,
-    h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'Songs'), h('button', { class: 'btn', disabled: !signedIn(), onclick: () => { forgetTried(); startSorting(); } }, 'Sort again')), search,
+    h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'Songs'),
+      duplicateGroups(state.songs).length ? h('button', { class: 'btn danger', disabled: !signedIn(), onclick: duplicatesDialog }, `Remove duplicates (${duplicateGroups(state.songs).reduce((n, g) => n + g.length - 1, 0)})`) : null,
+      h('button', { class: 'btn', disabled: !signedIn(), onclick: () => { forgetTried(); startSorting(); } }, 'Sort again')), search,
     h('div', { class: 'card mt' },
       list.length ? list.map((s) => h('div', { class: 'item' },
         h('div', { class: 'cov', style: coverStyle(s.cover) }),

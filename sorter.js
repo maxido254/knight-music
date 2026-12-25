@@ -1,8 +1,8 @@
 // Sorts songs that have no genre, one artist at a time, and saves as it goes. No buttons needed.
 // Asks Wikipedia, Wikidata, MusicBrainz, TheAudioDB and Deezer. Only sets a genre it actually found.
-import { jsonp } from './finder.js?v=31';
-import { songGenre, mapGenre, localGenre } from './genres.js?v=31';
-import { splitNames } from './namer.js?v=31';
+import { jsonp } from './finder.js?v=32';
+import { songGenre, mapGenre, localGenre } from './genres.js?v=32';
+import { splitNames } from './namer.js?v=32';
 
 const TRIED = 'kn_nogenre4';           // artists nobody knows: look again after two weeks
 const AGAIN = 14 * 24 * 3600 * 1000;
