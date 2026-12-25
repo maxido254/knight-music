@@ -15,11 +15,14 @@ for (const [genre, names] of Object.entries({
 // Kenyan styles come before the broad genres a music site would give.
 const LOCAL = {};
 for (const [genre, names] of Object.entries({
-  Drill: ['Buruklyn Boyz', 'Wakadinali'],
+  Drill: ['Buruklyn Boyz', 'Wakadinali', 'Scar Mkadinali'],
   Gengetone: ['Sailors', 'Sailors Gang', 'Sailors 254', 'Boondocks Gang', 'Rico Gang', 'Zzero Sufuri', 'Mbogi Genje', 'Ssaru', 'Gwaash',
-    'Spoiler 4t3', 'YBW Smith', 'Ethic', 'Ethic Entertainment', 'Ochungulo', 'Ochungulo Family', 'Father Moh', 'Ranz Cooby'],
+    'Spoiler 4t3', 'YBW Smith', 'Ethic', 'Ethic Entertainment', 'Ochungulo', 'Ochungulo Family', 'Father Moh', 'Ranz Cooby',
+    'Mejja', 'Jua Cali', 'Nonini', 'Trio Mio', 'Exray', 'Exray Taniua'],
   'Kenyan Pop': ['Sauti Sol', 'Bensoul', 'Nyashinski', 'Otile Brown', 'Nadia Mukami', 'Bahati', 'Willy Paul', 'Arrow Bwoy', 'Masauti', 'Savara',
-    'Bien', 'Chimano', 'Jovial', 'Nviiri', 'Nviiri the Storyteller', 'Tanasha Donna', 'Nikita Kering', 'Fena Gitu', 'Akothee'],
+    'Bien', 'Chimano', 'Jovial', 'Nviiri', 'Nviiri the Storyteller', 'Tanasha Donna', 'Nikita Kering', 'Fena Gitu', 'Akothee',
+    'Kapitani', 'Kapitan', 'Khaligraph Jones', 'Octopizzo', 'King Kaka', 'Nameless', 'Kristoff', 'Timmy Tdat', 'Femi One', 'Breeder LW',
+    'Iyanii', 'Watendawili', 'Susumila', 'Kelechi Africana', 'Brown Mauzo', 'Stivo Simple Boy', 'Vivian', 'Elani', 'Lil Maina'],
 })) for (const n of names) LOCAL[strip(n)] = genre;
 const loveWords = /\b(love|loves|loved|lover|lovers|loving|mapenzi|penzi|upendo|nakupenda|moyo|valentine|sweetheart)\b/;
 
@@ -27,11 +30,16 @@ const loveWords = /\b(love|loves|loved|lover|lovers|loving|mapenzi|penzi|upendo|
 export function localGenre(s) {
   const title = String(s.title || '').toLowerCase();
   if (s.category === 'Gospel' || gospelWords.test(title) || gospelTag.test(String(s.genre || '').toLowerCase())) return '';
-  const mine = [s.artist, ...(s.artists || [])].map((a) => LOCAL[strip(a)]).find(Boolean);
+  const names = [s.artist, ...(s.artists || [])];
+  const styles = names.map((a) => LOCAL[strip(a)]);
+  const mine = styles.find((g) => g === 'Drill' || g === 'Gengetone');
+  // A Kenyan lead artist is filed only under a Kenyan style, love songs or gospel.
+  const kenyan = s.kenyan || !!LOCAL[strip((s.artists || [])[0] || s.artist)];
   if (mine === 'Drill' || /\bdrill\b/.test(title)) return 'Drill';
   if (mine === 'Gengetone' || /\bgengetone\b/.test(title)) return 'Gengetone';
+  if (s.category === 'Drill' || s.category === 'Gengetone') return s.category;
   if (loveWords.test(title)) return 'Love songs';
-  return mine || '';
+  return kenyan ? 'Kenyan Pop' : '';
 }
 
 export function songGenre(s) {

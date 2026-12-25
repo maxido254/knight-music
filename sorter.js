@@ -1,17 +1,17 @@
 // Sorts songs that have no genre, one artist at a time, and saves as it goes. No buttons needed.
 // Asks Wikipedia, Wikidata, MusicBrainz, TheAudioDB and Deezer. Only sets a genre it actually found.
-import { jsonp } from './finder.js?v=30';
-import { songGenre, mapGenre, localGenre } from './genres.js?v=30';
-import { splitNames } from './namer.js?v=30';
+import { jsonp } from './finder.js?v=31';
+import { songGenre, mapGenre, localGenre } from './genres.js?v=31';
+import { splitNames } from './namer.js?v=31';
 
-const TRIED = 'kn_nogenre3';           // artists nobody knows: look again after two weeks
+const TRIED = 'kn_nogenre4';           // artists nobody knows: look again after two weeks
 const AGAIN = 14 * 24 * 3600 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const readTried = () => { try { return JSON.parse(localStorage.getItem(TRIED)) || {}; } catch { return {}; } };
 const writeTried = (t) => { try { localStorage.setItem(TRIED, JSON.stringify(t)); } catch {} };
-const readChecked = () => { try { return JSON.parse(localStorage.getItem('kn_checked')) || {}; } catch { return {}; } };
-const writeChecked = (t) => { try { localStorage.setItem('kn_checked', JSON.stringify(t)); } catch {} };
+const readChecked = () => { try { return JSON.parse(localStorage.getItem('kn_checked2')) || {}; } catch { return {}; } };
+const writeChecked = (t) => { try { localStorage.setItem('kn_checked2', JSON.stringify(t)); } catch {} };
 export const forgetTried = () => { writeTried({}); writeChecked({}); };
 
 const useful = (g) => (g && g !== 'Other' ? g : '');
@@ -108,7 +108,7 @@ async function lookUp(name, key) {
     if (g) votes[g] = (votes[g] || 0) + SOURCES[i][1] * (g === 'Pop' || g === 'Afrobeats' ? 0.6 : 1);
   });
   let genre = Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
-  if (kenyans.has(key(name)) && ['Pop', 'Afrobeats', 'R&B'].includes(genre)) genre = 'Kenyan Pop';
+  if (kenyans.has(key(name)) && !['Gospel', 'Drill', 'Gengetone'].includes(genre)) genre = 'Kenyan Pop';
   return {
     genre,
     answered: results.filter((r) => r.status === 'fulfilled').length,
@@ -135,7 +135,7 @@ export async function autoSort(opts) {
     const tried = readTried(), now = Date.now();
     const checked = readChecked();
     // Songs already under a broad genre get one more look, in case the artist is Kenyan or does drill or gengetone.
-    const broad = (s) => s.catBy !== 'admin' && ['Hip hop', 'Afrobeats', 'Pop', 'R&B'].includes(s.category);
+    const broad = (s) => s.catBy !== 'admin' && ['Hip hop', 'Afrobeats', 'Pop', 'R&B', 'Dancehall', 'Reggae', 'Bongo', 'Rock', 'Other'].includes(s.category);
     const todo = new Map();
     for (const s of songs()) {
       const blank = !songGenre(s);
@@ -154,6 +154,10 @@ export async function autoSort(opts) {
         for (const s of j.songs) {
           const g = batch.get(key(artistsOf(s)[0] || ''));
           if (!g || s.catBy === 'admin') continue;
+          if (kenyans.has(key(artistsOf(s)[0] || ''))) {
+            s.kenyan = true;
+            if (s.category !== 'Gospel' && g !== 'Gospel') { s.category = localGenre({ ...s, category: g }) || g; continue; }
+          }
           if (!songGenre(s) || (broad(s) && ['Kenyan Pop', 'Drill', 'Gengetone'].includes(g))) s.category = g;
         }
         return j;

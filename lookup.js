@@ -1,6 +1,6 @@
 // Finds who a song is by, when the file name does not say, using Deezer's public catalogue.
-import { jsonp } from './finder.js?v=30';
-import { splitWithCatalogue } from './namer.js?v=30';
+import { jsonp } from './finder.js?v=31';
+import { splitWithCatalogue } from './namer.js?v=31';
 
 async function search(term) {
   const d = await jsonp(`https://api.deezer.com/search?limit=15&q=${encodeURIComponent(term)}`, 15000);
