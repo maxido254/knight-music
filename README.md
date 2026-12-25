@@ -33,6 +33,9 @@ Free music storage and admin website for the K-night Media Player app.
 
 **6. In the phone app:** Music tab → paste the same public `r2.dev` address.
 
+## Download tab
+The admin page can fetch songs with yt-dlp through a small helper you run on your computer. See [downloader/README.md](downloader/README.md).
+
 ## Notes
 - The keys are saved only in your browser's storage. Use a computer you trust, and press **Disconnect** on shared ones.
 - The r2.dev address is for light use; for heavy traffic add a custom domain to the bucket later.
