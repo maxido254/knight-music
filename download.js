@@ -1,4 +1,4 @@
-// The Download tab: asks your online download server (downloader/server.py) for songs,
+// The Download tab: asks the K-night Downloader app on the admin's laptop (downloader/server.py) for songs,
 // then hands each one to the normal upload queue.
 const h = (tag, props, ...kids) => {
   const el = Object.assign(document.createElement(tag), props);
@@ -8,7 +8,7 @@ const h = (tag, props, ...kids) => {
 
 const saved = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
-const server = h('input', { type: 'text', value: saved('kn_dl_server'), placeholder: 'https://knight-downloader.onrender.com' });
+const server = h('input', { type: 'text', value: saved('kn_dl_server'), placeholder: 'https://your-laptop.tail1234.ts.net' });
 const password = h('input', { type: 'password', value: saved('kn_dl_password') });
 
 async function call(path, body) {
@@ -18,7 +18,7 @@ async function call(path, body) {
   let r;
   try {
     r = await fetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + encodeURIComponent(password.value) }, body: JSON.stringify(body) });
-  } catch { throw new Error('Could not reach the download server. Check the address, wait a minute and try again.'); }
+  } catch { throw new Error('Could not reach the laptop. Check that K-night Downloader is started, and that the address is right.'); }
   if (!r.ok) {
     if (r.status === 401) settings.open = true;
     throw new Error((await r.json().catch(() => ({}))).error || `Download server error ${r.status}`);
@@ -48,7 +48,7 @@ const page = h('main', { hidden: true },
     status),
   list,
   settings,
-  h('div', { className: 'm mt' }, 'The server sleeps when unused, so the first song can take a minute or two. ',
+  h('div', { className: 'm mt' }, 'The laptop running K-night Downloader must be on and online. ',
     h('a', { href: 'https://github.com/maxido254/knight-music/tree/main/downloader', target: '_blank', rel: 'noopener' }, 'Setup guide')));
 const tab = h('button', {}, 'Download');
 nav.children[0].after(tab);
@@ -79,7 +79,7 @@ async function run() {
   if (go.disabled || !input.value.trim()) return;
   go.disabled = true;
   list.replaceChildren(); list.hidden = true;
-  status.textContent = 'Looking… (waking the server can take a minute)';
+  status.textContent = 'Looking…';
   try {
     const { songs } = await (await call('/list', { query: input.value, playlist: playlist.checked, site: site.value })).json();
     const rows = songs.map((s) => {

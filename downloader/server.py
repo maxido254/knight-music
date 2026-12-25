@@ -1,5 +1,5 @@
-"""K-night download server: runs yt-dlp online for the Download tab of the admin page."""
-import hmac, json, os, shutil, sys, tempfile, threading
+"""K-night download server: runs yt-dlp on the laptop for the Download tab of the admin page."""
+import hmac, json, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote
@@ -7,13 +7,12 @@ from urllib.parse import quote
 import mutagen
 import yt_dlp
 
-PORT = int(os.environ.get('PORT', 8765))
-PASSWORD = os.environ.get('DOWNLOAD_PASSWORD', '')
-ALLOWED = {os.environ.get('ADMIN_ORIGIN', 'https://maxido254.github.io')}
-COOKIES = Path('/etc/secrets/cookies.txt')  # optional, for when YouTube asks the server to sign in
+PORT = 8765
+PASSWORD = ''  # set by app.py
+ALLOWED = {'https://maxido254.github.io'}
 MAX_PLAYLIST = 50
-BUSY = threading.Semaphore(1)  # a free server only has room for one download at a time
-BASE = {'quiet': True, 'allowed_extractors': ['default', '-generic']}  # known sites only
+BUSY = threading.Semaphore(1)  # one download at a time keeps the laptop usable
+BASE = {'quiet': True, 'noprogress': True, 'allowed_extractors': ['default', '-generic']}  # known sites only
 
 
 def target(query, site='youtube'):
@@ -63,13 +62,11 @@ def fetch(url, folder):
         'match_filter': yt_dlp.utils.match_filter_func('!is_live & duration<?1500'),
         'postprocessors': [
             {'key': 'FFmpegThumbnailsConvertor', 'format': 'jpg', 'when': 'before_dl'},
-            # m4a and mp3 are kept as they are (fast on a small server); the admin page shrinks big ones.
+            # m4a and mp3 are kept as they are (fast); the admin page shrinks big ones.
             {'key': 'FFmpegExtractAudio', 'preferredcodec': 'm4a>m4a/mp3>mp3/mp3', 'preferredquality': '128'},
             {'key': 'EmbedThumbnail'},
         ],
     }
-    if COOKIES.exists():  # yt-dlp writes to the file, and Render's copy is read-only
-        opts['cookiefile'] = shutil.copy(COOKIES, Path(folder) / 'cookies.txt')
     with yt_dlp.YoutubeDL(opts) as y:
         info = y.extract_info(target(url), download=True)
     if 'entries' in info:
@@ -87,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def signed_in(self):
         given = self.headers.get('Authorization', '').encode()
-        return hmac.compare_digest(given, f'Bearer {quote(PASSWORD)}'.encode())
+        return bool(PASSWORD) and hmac.compare_digest(given, f'Bearer {quote(PASSWORD)}'.encode())
 
     def reply(self, code, body=b'', type_='application/json', extra=None):
         self.send_response(code)
@@ -111,8 +108,11 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(204, extra={'Access-Control-Allow-Methods': 'GET, POST',
                                'Access-Control-Allow-Headers': 'Authorization, Content-Type'})
 
-    def do_GET(self):  # Render calls this to see that the server is up
+    def do_GET(self):
         self.json(200, {'ok': True}) if self.path == '/ping' else self.reply(404)
+
+    def log_message(self, *args):  # the window app has no console to write to
+        pass
 
     def do_POST(self):
         if not self.from_admin_page():
@@ -133,12 +133,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             msg = str(e).replace('ERROR: ', '')
             if 'not a bot' in msg:
-                msg = 'YouTube blocked the server. Choose SoundCloud, or see "YouTube blocked" in the setup guide.'
+                msg = 'YouTube blocked this download. Try again later, or choose SoundCloud.'
             self.json(500, {'error': msg[:300]})
 
 
-if __name__ == '__main__':
-    if len(PASSWORD) < 8:
-        sys.exit('Set DOWNLOAD_PASSWORD (8 characters or more) in the server settings')
-    print(f'K-night download server on port {PORT}', flush=True)
-    ThreadingHTTPServer(('0.0.0.0', PORT), Handler).serve_forever()
+def start():
+    """Starts listening on this laptop only; Tailscale Funnel brings the admins to it."""
+    httpd = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
