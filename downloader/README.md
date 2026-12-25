@@ -1,16 +1,20 @@
-# K-night downloader
+# K-night download server
 
-Lets the **Download** tab of the admin page fetch songs with yt-dlp. It runs on your computer.
+Runs yt-dlp online so admins can download from the website on any phone or computer.
 
-## Set up once
-- **Windows:** in a terminal run `winget install Python.Python.3.13`, `winget install Gyan.FFmpeg` and `winget install DenoLand.Deno` (YouTube needs Deno).
-- **Mac:** `brew install python ffmpeg deno`
-- **Linux:** install `python3`, `python3-venv`, `ffmpeg` and Deno.
+## Set up once (one person, all taps, no commands)
+1. Sign in to [Render](https://dashboard.render.com) with GitHub.
+2. Press [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/maxido254/knight-music) then **Apply**, and wait for it to say **Live**.
+3. Open the **knight-downloader** service. Copy its address (`https://….onrender.com`).
+4. Under **Environment**, reveal and copy **DOWNLOAD_PASSWORD**.
+5. Send the address and password privately to your admins.
 
-## Every time
-1. Get this `downloader` folder (on the repository page: **Code → Download ZIP**, then unzip). Double-click `start.bat` (Windows) or run `sh start.sh`.
-2. Open the admin page in Chrome, Edge or Firefox and go to **Download**.
-3. If the browser asks to access apps on this device, choose **Allow**.
+## For admins
+Open the admin page, tap **Download**, fill in **Server settings** once, then type a song name or paste a link.
 
-It updates yt-dlp on every start, which fixes most "download failed" errors.
-Only download music you have the right to share: the bucket is public.
+## Good to know
+- The free server sleeps after 15 minutes without use. The first download then takes a minute or two.
+- Render's free plan has monthly limits on running time and traffic.
+- **Downloads stopped working:** in Render choose **Manual Deploy → Clear build cache & deploy**. This updates yt-dlp.
+- **YouTube blocked:** YouTube often refuses online servers. Choose **Search SoundCloud** instead. You can also add a `cookies.txt` as a Render **Secret File**; use a spare Google account, since it can get banned.
+- Only download music you have the right to share: the bucket is public.
