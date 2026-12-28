@@ -23,7 +23,11 @@ kotlin {
         // Code used by both apps. It is plain Java/Kotlin, so both targets compile it directly.
         androidMain {
             kotlin.srcDir("src/shared/kotlin")
-            dependencies { implementation("androidx.activity:activity-compose:1.9.3") }
+            dependencies {
+                implementation("androidx.activity:activity-compose:1.9.3")
+                implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+                implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+            }
         }
         val desktopMain by getting {
             kotlin.srcDir("src/shared/kotlin")
@@ -47,6 +51,7 @@ android {
         targetSdk = 35
         versionCode = 100 + runNumber
         versionName = "2.0.$runNumber"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     // One fixed signing key lets updates install over each other and lets a reinstall read the saved sign-in.
     val key = System.getenv("KNIGHT_KEYSTORE")
@@ -55,6 +60,11 @@ android {
         storePassword = System.getenv("KNIGHT_KEYSTORE_PASSWORD")
         keyAlias = "knight"
         keyPassword = System.getenv("KNIGHT_KEYSTORE_PASSWORD")
+    }
+    // yt-dlp and ffmpeg must be unpacked on the phone to run.
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+        resources { excludes += "META-INF/{DEPENDENCIES,LICENSE*,NOTICE*}" }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")

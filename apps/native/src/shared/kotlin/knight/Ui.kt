@@ -288,12 +288,12 @@ private fun ColumnScope.Downloads(m: Model, sent: () -> Unit) {
     var password by remember { mutableStateOf(m.cfg.dlPassword) }
     var query by remember { mutableStateOf("") }
     var cloud by remember { mutableStateOf(false) }
-    var settings by remember { mutableStateOf(m.cfg.dlServer.isEmpty()) }
+    var settings by remember { mutableStateOf(!Ytdl.available && m.cfg.dlServer.isEmpty()) }
     Field("Song name or link", query) { query = it }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Button({ m.search(server, password, query, if (cloud) "soundcloud" else "youtube") }, enabled = query.isNotBlank() && !m.busy) { Text("Search") }
         Quiet(if (cloud) "SoundCloud" else "YouTube") { cloud = !cloud }
-        Quiet("Server") { settings = !settings }
+        if (!Ytdl.available) Quiet("Server") { settings = !settings }
     }
     if (settings) {
         Field("Laptop server address", server) { server = it }

@@ -111,24 +111,26 @@ object Platform {
 class Player(private val onEnd: () -> Unit) {
     private var media: MediaPlayer? = null
     private var ready = false
+    private var paused = false
 
     fun play(source: String, volume: Float, onError: () -> Unit) {
         stop()
+        paused = false
         runCatching {
             media = MediaPlayer().apply {
                 setWakeMode(Platform.app, PowerManager.PARTIAL_WAKE_LOCK)
                 setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
                 if (source.startsWith("file:")) setDataSource(Uri.parse(source).path!!) else setDataSource(source)
                 setVolume(volume, volume)
-                setOnPreparedListener { ready = true; it.start() }
+                setOnPreparedListener { ready = true; if (!paused) it.start() }
                 setOnCompletionListener { onEnd() }
-                setOnErrorListener { _, _, _ -> onError(); true }
+                setOnErrorListener { _, _, _ -> ready = false; onError(); true }
                 prepareAsync()
             }
         }.onFailure { onError() }
     }
-    fun pause() { if (ready) media?.pause() }
-    fun resume() { if (ready) media?.start() }
+    fun pause() { paused = true; if (ready) media?.pause() }
+    fun resume() { paused = false; if (ready) media?.start() }
     fun stop() { ready = false; media?.release(); media = null }
     fun seek(seconds: Double) { if (ready) media?.seekTo((seconds * 1000).toInt()) }
     fun volume(v: Float) { media?.setVolume(v, v) }

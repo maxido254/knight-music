@@ -285,9 +285,10 @@ class Model(private val scope: CoroutineScope) {
     }
 
     fun search(server: String, password: String, query: String, site: String) = work {
-        cfg = cfg.copy(dlServer = server, dlPassword = password)
+        if (!Ytdl.available) cfg = cfg.copy(dlServer = server, dlPassword = password)
         results.clear()
         val found = io {
+            if (Ytdl.available) return@io Ytdl.search(query, site)
             Platform.saveVault(cfg.json())
             laptop("/list", JSONObject().put("query", query).put("playlist", true).put("site", site)).use { r ->
                 val a = JSONObject(r.body!!.string()).getJSONArray("songs")
@@ -303,7 +304,7 @@ class Model(private val scope: CoroutineScope) {
             item.status = "Downloading…"
             try {
                 files += io {
-                    laptop("/get", JSONObject().put("url", item.url)).use { r ->
+                    if (Ytdl.available) Ytdl.fetch(item.url) else laptop("/get", JSONObject().put("url", item.url)).use { r ->
                         val name = URLDecoder.decode((r.header("X-Filename") ?: "song.mp3").replace("+", "%2B"), "UTF-8")
                         val out = File(File(Platform.dataDir, "downloads").apply { mkdirs() }, File(name).name)
                         out.outputStream().use { r.body!!.byteStream().copyTo(it) }
