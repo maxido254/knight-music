@@ -41,7 +41,7 @@ fun Home(vm: Downloader) {
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     sites.forEach { (name, url) -> TextButton({ web.loadUrl(url) }) { Text(name) } }
                 }
-                Box(Modifier.weight(1f)) { AndroidView({ web }, Modifier.fillMaxSize()) }
+                Box(Modifier.weight(1f)) { AndroidView({ web.apply { (parent as? android.view.ViewGroup)?.removeView(this) } }, Modifier.fillMaxSize()) }
                 Button({
                     val url = web.url ?: return@Button
                     found = Item(url, web.title ?: url, "", 0)
