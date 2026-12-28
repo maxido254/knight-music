@@ -11,7 +11,8 @@
   },
   "build": {
     "appId": "com.maxido.knightadmin",
-    "files": ["main.js", "package.json"],
+    "files": ["main.js", "preload.js", "downloader.js", "package.json"],
+    "extraResources": [{ "from": "bin", "to": "bin" }],
     "win": { "target": "nsis" },
     "nsis": { "artifactName": "K-night-Admin-Setup.exe" }
   }

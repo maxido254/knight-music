@@ -3,6 +3,7 @@ package com.maxido.knightadmin;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
+import android.webkit.RenderProcessGoneDetail;
 import android.os.Bundle;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -29,7 +30,17 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
 
+        web.addJavascriptInterface(new Downloader(this, web), "KnightNative");
         web.setWebViewClient(new WebViewClient() {
+            // Without this, Android closes the whole app when the page's process dies.
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                ((android.view.ViewGroup) v.getParent()).removeView(v);
+                v.destroy();
+                recreate();
+                return true;
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 if (r.getUrl().toString().startsWith(URL_APP)) return false;

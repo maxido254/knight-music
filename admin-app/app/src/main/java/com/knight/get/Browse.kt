@@ -75,6 +75,13 @@ private fun browser(context: android.content.Context) = WebView(context).apply {
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     webViewClient = object : WebViewClient() {
+        // A heavy video page can kill its process; without this Android closes the whole app
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.destroy()
+            (context as? android.app.Activity)?.recreate()
+            return true
+        }
         // Stay inside the app: ignore links that try to open other apps
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
             request.url.scheme !in listOf("http", "https")

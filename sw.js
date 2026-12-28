@@ -56,6 +56,12 @@ async function keep(url) {
   saving.delete(url);
 }
 
+/** The player says when a song has finished. */
+self.addEventListener('message', (e) => {
+  const url = e.data?.keep;
+  if (url) e.waitUntil(caches.match(url).then((saved) => saved || keep(url)));
+});
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -67,8 +73,8 @@ self.addEventListener('fetch', (e) => {
   } else if (/\/(music|covers)\/[^/]+$/.test(url.pathname)) {
     e.respondWith(caches.open(MEDIA).then((c) => c.match(req.url)).then((saved) => {
       if (saved) return fromSaved(saved, req.headers.get('range'));
-      e.waitUntil(keep(req.url));
-      return fetch(req);
+      if (url.pathname.includes('/covers/')) e.waitUntil(keep(req.url)); // covers are small
+      return fetch(req); // songs are saved after they have played, so playing has the connection to itself
     }));
   } else if (url.origin === self.location.origin && url.href.startsWith(self.registration.scope)) {
     e.respondWith(networkFirst(req, SHELL, req.mode === 'navigate' ? './' : req.url));
