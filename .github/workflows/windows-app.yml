@@ -1,0 +1,17 @@
+name: Build Windows admin app
+on:
+  push:
+    paths: ['windows-app/**', '.github/workflows/windows-app.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - run: pip install pyinstaller boto3 mutagen keyring
+      - run: pyinstaller --onefile --windowed --name KnightAdmin --collect-all boto3 --collect-data botocore --collect-all keyring windows-app/knight_admin.py
+      - uses: actions/upload-artifact@v4
+        with: { name: KnightAdmin-windows, path: dist/KnightAdmin.exe }

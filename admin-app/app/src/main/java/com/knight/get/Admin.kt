@@ -1,5 +1,8 @@
 package com.knight.get
 
+import android.media.MediaPlayer
+import java.io.File
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,12 +15,19 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
+private val player = MediaPlayer()
+private var playing = ""
+private fun play(f: File) {
+    if (playing == f.path) { if (player.isPlaying) player.pause() else player.start(); return }
+    player.reset(); player.setDataSource(f.path); player.prepare(); player.start(); playing = f.path
+}
+
 @Composable
 fun Admin() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var connected by remember { mutableStateOf(Library.cfg != null) }
-    var songs by remember { mutableStateOf(listOf<JSONObject>()) }
+    var songs by remember { mutableStateOf(Library.saved()) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
@@ -32,7 +42,12 @@ fun Admin() {
                 songs = withContext(Dispatchers.IO) { work(); Library.songs() }
                 connected = true
                 message = "${songs.size} songs"
-            } catch (e: Exception) { message = e.message ?: "Failed" }
+                busy = false
+                withContext(Dispatchers.IO) { Library.sync { message = it } }
+                message = "${songs.size} songs, all saved"
+            } catch (e: Exception) {
+                message = if (e is java.net.UnknownHostException) "No internet. Saved songs still play." else e.message ?: "Failed"
+            }
             busy = false
         }
     }
@@ -62,6 +77,11 @@ fun Admin() {
             LazyColumn {
                 items(songs.filter { "${it.optString("title")} ${it.optString("credit")}".contains(filter, true) }) { s ->
                     ListItem(
+                        modifier = Modifier.clickable {
+                            val f = Library.local(s.optString("file"))
+                            if (!f.exists()) message = "Not saved yet"
+                            else runCatching { play(f) }.onFailure { playing = ""; message = "Can't play this file" }
+                        },
                         headlineContent = { Text(s.optString("title")) },
                         supportingContent = { Text(s.optString("credit").ifEmpty { s.optString("artist") }) },
                         trailingContent = { TextButton({ editing = s }, enabled = !busy) { Text("Edit") } })

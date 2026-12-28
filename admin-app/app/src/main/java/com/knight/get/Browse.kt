@@ -22,7 +22,7 @@ private val sites = listOf(
 
 @Composable
 fun Home(vm: Downloader) {
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(if (Library.cfg != null) 2 else 0) }
     val context = LocalContext.current
     val web = remember { browser(context) }
     var found by remember { mutableStateOf<Item?>(null) }

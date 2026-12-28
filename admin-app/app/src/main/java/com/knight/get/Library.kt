@@ -40,6 +40,7 @@ object Library {
     private fun prefs(c: Context) = c.getSharedPreferences("r2", 0)
 
     fun load(c: Context) {
+        dir = File(c.filesDir, "offline").apply { mkdirs() }
         val saved = prefs(c).getString("cfg", null) ?: return
         cfg = runCatching {
             val b = Base64.decode(saved, Base64.NO_WRAP)
@@ -61,7 +62,7 @@ object Library {
             Base64.encodeToString(cipher.iv + cipher.doFinal(json.toByteArray()), Base64.NO_WRAP)).apply()
     }
 
-    fun disconnect(c: Context) { cfg = null; prefs(c).edit().clear().apply() }
+    fun disconnect(c: Context) { cfg = null; prefs(c).edit().clear().apply(); dir.listFiles()?.forEach { it.delete() } }
 
     private class Reply(val code: Int, val body: String, val etag: String?)
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
@@ -70,7 +71,7 @@ object Library {
         Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(k, "HmacSHA256")); doFinal(s.toByteArray()) }
 
     // AWS Signature V4, which R2 uses
-    private fun s3(method: String, path: String, body: ByteArray? = null, headers: Map<String, String> = emptyMap()): Reply {
+    private fun s3(method: String, path: String, body: ByteArray? = null, headers: Map<String, String> = emptyMap(), into: File? = null): Reply {
         val c = cfg ?: error("Connect your bucket first")
         val host = "${c.account}.r2.cloudflarestorage.com"
         val now = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US)
@@ -99,7 +100,12 @@ object Library {
             con.outputStream.use { it.write(body) }
         }
         val code = con.responseCode
-        val text = if (code < 400) con.inputStream.use { it.readBytes().decodeToString() } else ""
+        val text = if (code >= 400) "" else con.inputStream.use { input ->
+            if (into == null) input.readBytes().decodeToString()
+            else { into.outputStream().use { input.copyTo(it) }; "" }
+        }
+        if (into != null && con.contentLengthLong >= 0 && code < 400 && into.length() != con.contentLengthLong)
+            throw IOException("Download cut off")
         if (code >= 400 && code != 404 && code != 412)
             throw IOException(if (code == 403) "R2 refused the keys" else "R2 error $code")
         if (code == 404 && method == "PUT") throw IOException("Bucket not found")
@@ -114,12 +120,30 @@ object Library {
         val db = if (r.code == 404) JSONObject().put("version", 1) else JSONObject(r.body)
         if (!db.has("songs")) db.put("songs", JSONArray())
         if (!db.has("artistImages")) db.put("artistImages", JSONObject())
+        local("library.json").writeText(db.toString())
         return db to if (missing) null else tag ?: r.etag
     }
 
-    fun songs(): List<JSONObject> {
-        val a = read().first.getJSONArray("songs")
-        return (0 until a.length()).map { a.getJSONObject(it) }
+    private fun list(db: JSONObject) = db.getJSONArray("songs").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    fun songs() = list(read().first)
+
+    private lateinit var dir: File
+    fun local(path: String) = File(dir, path.replace('/', '_'))
+    fun saved() = runCatching { list(JSONObject(local("library.json").readText())) }.getOrDefault(emptyList())
+
+    /** Keeps every song on the phone. Removes only what a fresh list no longer has. */
+    @Synchronized fun sync(say: (String) -> Unit) {
+        val paths = songs().map { it.getString("file") }
+        val keep = paths.map { local(it).name }.toSet() + "library.json"
+        dir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
+        paths.forEachIndexed { i, path ->
+            val f = local(path)
+            if (!f.exists()) {
+                say("Saving songs ${i + 1}/${paths.size}")
+                val part = File(dir, f.name + ".part")
+                if (s3("GET", path, into = part).code == 200) part.renameTo(f) else part.delete()
+            }
+        }
     }
 
     /** Saves only if nobody else saved in between, otherwise reads again and retries. */
