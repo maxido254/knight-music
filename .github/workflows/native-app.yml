@@ -4,6 +4,11 @@ on:
   push:
     paths: ['apps/native/**', '.github/workflows/native-app.yml']
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish a GitHub release with the Android and Windows apps'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,3 +61,25 @@ jobs:
         working-directory: apps/native
       - uses: actions/upload-artifact@v4
         with: { name: KnightAdmin-windows, path: apps/native/build/compose/binaries/main/exe/*.exe }
+
+  # Only runs when started by hand with "release" ticked. Publishes both apps as a GitHub release.
+  release:
+    if: ${{ inputs.release }}
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: apps-out }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: native-v2.0.${{ github.run_number }}
+        run: |
+          mkdir out
+          cp apps-out/KnightAdmin-android/*.apk "out/KnightAdmin-android-2.0.${{ github.run_number }}.apk"
+          cp apps-out/KnightAdmin-windows/*.exe "out/KnightAdmin-windows-2.0.${{ github.run_number }}.exe"
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "K-night Admin 2.0.${{ github.run_number }} (Android and Windows)" \
+            --notes "Native admin app. Android: install the .apk (uninstall any older copy once). Windows: run the .exe."
