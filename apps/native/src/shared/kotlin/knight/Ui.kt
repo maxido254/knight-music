@@ -407,7 +407,7 @@ private fun Settings(m: Model) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(card.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("On this phone", fontWeight = FontWeight.Bold)
-            Check("Save all songs on this phone", m.keepAll) { m.setKeepAll(it) }
+            Check("Save all songs on this phone", m.keepAll) { m.saveAll(it) }
             Sub(if (m.keepAll) "Every song is downloaded on Wi-Fi, so everything plays with no internet."
                 else "Only songs you play are kept. Turn this on to download the whole library.")
             Sub("${m.savedCount} songs saved, ${size(m.savedBytes)}")

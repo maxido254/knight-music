@@ -54,7 +54,7 @@ class Model(private val scope: CoroutineScope) {
     private val keepFlag = File(Platform.dataDir, "keep-all")
     var keepAll by mutableStateOf(keepFlag.exists())
         private set
-    fun setKeepAll(on: Boolean) {
+    fun saveAll(on: Boolean) {
         keepAll = on
         if (on) keepFlag.writeText("1") else keepFlag.delete()
     }
