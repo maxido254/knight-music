@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             // Back keeps the app, and the music, running.
-            BackHandler { moveTaskToBack(true) }
+            BackHandler { if (Back.handler?.invoke() != true) moveTaskToBack(true) }
             App()
         }
     }

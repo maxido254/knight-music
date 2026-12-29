@@ -50,6 +50,19 @@ class Model(private val scope: CoroutineScope) {
     private var playList = emptyList<Song>()
     private var loading: Job? = null
 
+    /** Off by default: only songs that were played are kept on the phone. On: every song is saved. */
+    private val keepFlag = File(Platform.dataDir, "keep-all")
+    var keepAll by mutableStateOf(keepFlag.exists())
+        private set
+    fun setKeepAll(on: Boolean) {
+        keepAll = on
+        if (on) keepFlag.writeText("1") else keepFlag.delete()
+    }
+    var savedBytes by mutableStateOf(0L)
+    var savedCount by mutableStateOf(0)
+    fun measureSaved() { scope.launch(Dispatchers.IO) { savedBytes = Cache.songBytes(); savedCount = Cache.songCount() } }
+    fun clearSaved() { scope.launch(Dispatchers.IO) { Cache.clearSongs(); savedBytes = 0; savedCount = 0 } }
+
     var editing by mutableStateOf<Song?>(null)
     var showDupes by mutableStateOf(false)
     private var libraryTag: String? = null
@@ -122,7 +135,8 @@ class Model(private val scope: CoroutineScope) {
                 if (url.isNotBlank() && now.songs.isNotEmpty()) {
                     val wanted = (now.songs.flatMap { listOf(it.cover, it.file) } + now.artistImages.values).filter { it.isNotEmpty() }
                     Cache.prune(wanted.toSet())
-                    for (path in wanted) {
+                    // Only with "Save all songs" on does the app download songs nobody played.
+                    for (path in if (keepAll) wanted else emptyList()) {
                         if (lib !== now || !Platform.unmetered() || !Cache.room()) break
                         if (!Cache.has(path) && Cache.get(url, path) == null) delay(2000)
                     }
@@ -347,7 +361,6 @@ class Model(private val scope: CoroutineScope) {
         val names = Names.parseCredit(p.artists, comma = true).ifEmpty { listOf("Unknown Artist") }
         val coverBytes = p.tags.cover?.let { Platform.shrink(it) } ?: Platform.generatedCover(names[0])
         val cover = putCover(r2, coverBytes)
-        p.file.copyTo(Cache.file(path), overwrite = true)
         return JSONObject().put("id", p.id).put("title", p.title.trim().ifEmpty { p.file.nameWithoutExtension })
             .put("artist", names[0]).put("artists", JSONArray(names)).put("credit", names.joinToString(", "))
             .put("album", p.tags.album).put("durationSec", Math.round(p.tags.duration * 10) / 10.0).put("size", p.file.length())

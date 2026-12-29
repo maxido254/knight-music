@@ -33,6 +33,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Lets the phone's Back button close the panel that is open. */
+object Back { var handler: (() -> Boolean)? = null }
+
 val Purple = Color(0xFF9B4DFF)
 private val Bg = Color(0xFF0F0F12)
 private val Panel = Color(0xFF1A1A1F)
@@ -43,7 +46,7 @@ private val Red = Color(0xFFFF5D6C)
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Upload("Upload", Icons.Filled.CloudUpload), Download("Download", Icons.Filled.Download),
-    Songs("Songs", Icons.Filled.MusicNote), Artists("Artists", Icons.Filled.Person), Updates("Updates", Icons.Filled.SystemUpdate)
+    Songs("Songs", Icons.Filled.MusicNote), Artists("Artists", Icons.Filled.Person), Updates("Settings", Icons.Filled.Settings)
 }
 
 private fun time(s: Double) = "%d:%02d".format(s.toInt() / 60, s.toInt() % 60)
@@ -60,6 +63,17 @@ fun App() {
     val colors = darkColorScheme(primary = Purple, onPrimary = Color.White, secondaryContainer = Purple.copy(alpha = .28f),
         background = Bg, surface = Panel, surfaceVariant = Panel2, onBackground = Color(0xFFF4F4F6), onSurface = Color(0xFFF4F4F6),
         onSurfaceVariant = Mute, outline = Line, surfaceContainer = Panel, surfaceContainerHigh = Panel2, surfaceContainerHighest = Panel2)
+    // Android's Back button closes an open panel before it minimizes the app.
+    SideEffect {
+        Back.handler = {
+            when {
+                m.editing != null -> { m.editing = null; true }
+                m.showDupes -> { m.showDupes = false; true }
+                connecting && m.cfg.ready -> { connecting = false; true }
+                else -> false
+            }
+        }
+    }
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
           Box(Modifier.fillMaxSize()) {
@@ -70,14 +84,14 @@ fun App() {
                     HorizontalDivider(color = Line)
                     Box(Modifier.weight(1f).fillMaxWidth(), Alignment.TopCenter) {
                         Column(Modifier.widthIn(max = 980.dp).fillMaxSize().padding(horizontal = if (wide) 20.dp else 12.dp, vertical = 12.dp)) {
-                            Text(if (tab == Tab.Updates) "App updates" else tab.label, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                            Text(tab.label, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(10.dp))
                             when (tab) {
                                 Tab.Songs -> Songs(m, filter, wide) { filter = it }
                                 Tab.Artists -> Artists(m) { filter = it; tab = Tab.Songs }
                                 Tab.Upload -> Upload(m)
                                 Tab.Download -> Downloads(m) { tab = Tab.Upload }
-                                Tab.Updates -> Updates(m)
+                                Tab.Updates -> Settings(m)
                             }
                         }
                         if (m.message.isNotEmpty()) Text(m.message, Modifier.align(Alignment.BottomEnd).padding(16.dp)
@@ -385,6 +399,22 @@ private fun ColumnScope.Downloads(m: Model, sent: () -> Unit) {
     }
     val n = m.results.count { it.picked }
     if (n > 0) Button({ m.download(sent) }, enabled = !m.busy) { Text("Download selected ($n)") }
+}
+
+@Composable
+private fun Settings(m: Model) {
+    LaunchedEffect(m.lib, m.keepAll) { m.measureSaved() }
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(card.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("On this phone", fontWeight = FontWeight.Bold)
+            Check("Save all songs on this phone", m.keepAll) { m.setKeepAll(it) }
+            Sub(if (m.keepAll) "Every song is downloaded on Wi-Fi, so everything plays with no internet."
+                else "Only songs you play are kept. Turn this on to download the whole library.")
+            Sub("${m.savedCount} songs saved, ${size(m.savedBytes)}")
+            if (m.savedCount > 0) Quiet("Free up space") { m.clearSaved() }
+        }
+        Updates(m)
+    }
 }
 
 @Composable

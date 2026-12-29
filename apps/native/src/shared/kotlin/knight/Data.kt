@@ -207,6 +207,11 @@ object Cache {
         dir.listFiles()?.filter { it.name !in names && !it.name.startsWith("part") }?.forEach { it.delete() }
     }
 
+    /** Space used by saved songs (not covers). */
+    fun songBytes() = dir.listFiles()?.filter { it.name.startsWith("music_") }?.sumOf { it.length() } ?: 0L
+    fun songCount() = dir.listFiles()?.count { it.name.startsWith("music_") } ?: 0
+    fun clearSongs() = dir.listFiles()?.filter { it.name.startsWith("music_") }?.forEach { it.delete() }
+
     fun clearParts() = dir.listFiles()?.filter { it.name.startsWith("part") }?.forEach { it.delete() }
     fun room() = dir.usableSpace > 1_000_000_000L
 }
