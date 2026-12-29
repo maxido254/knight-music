@@ -98,8 +98,8 @@ fun SettingsScreen(songs: SongsVm, find: Downloader) {
         }
         SwitchRow("Wi-Fi only for saving songs",
             "Does not use mobile data to save songs on the phone.", Prefs.wifiOnly) { Prefs.set("wifiOnly", it) }
-        SwitchRow("Sort genres automatically",
-            "Looks up songs with no genre on music websites, like the web admin does.", Prefs.autoSort) {
+        SwitchRow("Sort genres and find artist pictures",
+            "Looks up songs with no genre, and artists with no picture, on music websites, like the web admin does.", Prefs.autoSort) {
             Prefs.set("autoSort", it)
             if (it) Auto.sortSoon(context)
         }

@@ -170,9 +170,9 @@ object Names {
     class Meta(val title: String, val artists: List<String>)
 
     /** The title and artists of a download, from yt-dlp's tags first and the video title second. */
-    fun fromInfo(info: JSONObject, fallback: String): Meta {
+    fun fromInfo(info: JSONObject, fallback: String, ask: (String) -> Pair<String, String>? = { null }): Meta {
         val guess = parseFilename(info.str("title").ifEmpty { fallback })
-        val title = cleanTitle(info.str("track")).ifEmpty { guess.title }.ifEmpty { cleanTitle(fallback) }.ifEmpty { fallback }
+        var title = cleanTitle(info.str("track")).ifEmpty { guess.title }.ifEmpty { cleanTitle(fallback) }.ifEmpty { fallback }
         val names = mutableListOf<String>()
         fun add(n: String) {
             for (p in parseCredit(n)) if (names.none { key(it) == key(p) }) names.add(p)
@@ -181,9 +181,28 @@ object Names {
         if (names.isEmpty()) add(info.str("artist"))
         if (names.isNotEmpty()) guess.feat.forEach(::add)
         else if (guess.hasArtist) guess.artists.forEach(::add)
-        else add(tidyArtist(info.str("uploader")))
+        else {
+            // The name does not say who sings it ("ckay love nwantiti remix"): ask the music catalogue who starts it.
+            val hit = ask(guess.title)
+            if (hit != null) { add(hit.first); title = hit.second; guess.feat.forEach(::add) }
+            else add(tidyArtist(info.str("uploader")))
+        }
         if (names.isEmpty()) names.add("Unknown Artist")
         return Meta(title, names)
+    }
+
+    /** Picks the catalogue artist whose name starts [text], and gives that artist and the rest as the title. */
+    fun splitWithCatalogue(text: String, artistNames: List<String>): Pair<String, String>? {
+        val t = key(text)
+        var best: String? = null
+        for (raw in artistNames) {
+            val first = splitNames(raw.replace(Regex("\\s+$FEAT\\s+.*$", I), "")).firstOrNull() ?: continue
+            val k = key(first)
+            if (k.length >= 2 && t.startsWith("$k ") && (best == null || k.length > key(best).length)) best = first
+        }
+        val artist = best ?: return null
+        val rest = sp(text.drop(artist.length).replace(Regex("^[\\s\\-\u2013\u2014:]+"), ""))
+        return if (rest.isNotEmpty()) artist to rest else null
     }
 
     private val memo = ConcurrentHashMap<String, String>()

@@ -39,14 +39,15 @@ object Auto {
         running = true
         val app = c.applicationContext
         scope.launch {
-            try { Sorter.run(app) { status = it } }
-            catch (e: Exception) { status = "Genre sorting stopped: ${e.message}" }
+            try { Sorter.run(app) { status = it }; Pictures.run(app) { status = it } }
+            catch (e: Exception) { status = "Automatic sorting stopped: ${e.message}" }
             finally { running = false }
         }
     }
 
     fun sortAgain(c: Context) {
         Sorter.forget(c.applicationContext)
+        Pictures.forget(c.applicationContext)
         sortSoon(c)
     }
 }

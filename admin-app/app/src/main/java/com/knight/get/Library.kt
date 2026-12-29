@@ -93,7 +93,7 @@ object Library {
     fun disconnect(c: Context) {
         cfg = null
         prefs(c).edit().clear().apply()
-        listFile.delete(); tagFile.delete(); outFile.delete()
+        listFile.delete(); tagFile.delete(); outFile.delete(); imgs = null
         synchronized(this) { box = mutableListOf(); mem = null; pending = 0 }
     }
 
@@ -243,6 +243,37 @@ object Library {
         tmp.renameTo(listFile)
         tagFile.delete()
         mem = listOf(db)
+        imgs = imageKeysOf(db)
+    }
+
+    @Volatile private var imgs: Set<String>? = null
+    private fun imageKeysOf(db: JSONObject): Set<String> = db.optJSONObject("artistImages")?.keys()?.asSequence()?.toSet().orEmpty()
+
+    /** Artists that already have a picture (by [Names.key]). */
+    @Synchronized
+    fun imageKeys(): Set<String> {
+        imgs?.let { return it }
+        val keys = runCatching { imageKeysOf(JSONObject(listFile.readText())) }.getOrDefault(emptySet())
+        imgs = keys
+        return keys
+    }
+
+    /** Uploads artist pictures (already square JPEGs) and records them, without replacing any that exist. */
+    fun addArtistPictures(pictures: Map<String, ByteArray>): Int {
+        if (pictures.isEmpty()) return 0
+        val long = "public, max-age=31536000, immutable"
+        val paths = pictures.mapValues { (_, b) ->
+            val path = "covers/${hash("SHA-1", b).take(20)}.jpg"
+            s3("PUT", path, b, mapOf("Content-Type" to "image/jpeg", "Cache-Control" to long))
+            path
+        }
+        var added = 0
+        change(mutate = { db ->
+            val images = db.getJSONObject("artistImages")
+            added = 0
+            for ((k, v) in paths) if (!images.has(k)) { images.put(k, v); added++ }
+        })
+        return added
     }
 
     @Synchronized
@@ -281,11 +312,12 @@ object Library {
     }
 
     /** Saves only if nobody else saved in between, otherwise reads again and retries. */
-    fun change(edit: (MutableList<JSONObject>) -> Unit): JSONObject {
+    fun change(mutate: (JSONObject) -> Unit = {}, edit: (MutableList<JSONObject>) -> Unit = {}): JSONObject {
         repeat(8) { attempt ->
             val (db, tag) = read()
             val list = listOf(db).toMutableList()
             edit(list)
+            mutate(db)
             db.put("songs", JSONArray(list)).put("updatedAt", System.currentTimeMillis())
             val body = db.toString().toByteArray()
             val headers = mutableMapOf("Content-Type" to "application/json", "Cache-Control" to "no-cache")
@@ -381,7 +413,7 @@ object Library {
         else -> "application/octet-stream"
     }
 
-    private fun square(f: File): ByteArray? {
+    fun square(f: File): ByteArray? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.path, bounds)
         var sample = 1
@@ -401,7 +433,7 @@ object Library {
      */
     fun prepare(audio: File, thumb: File?, info: JSONObject): Prepared {
         val known = outbox().toList() + cachedSongs()
-        val meta = Names.fromInfo(info, audio.nameWithoutExtension)
+        val meta = Names.fromInfo(info, audio.nameWithoutExtension) { Online.splitName(it) }
         val artists = Names.canon(meta.artists, known)
         val artist = artists[0]
         val title = meta.title
