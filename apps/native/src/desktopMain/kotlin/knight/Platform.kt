@@ -37,7 +37,7 @@ object Platform {
 
     fun unmetered() = true
 
-    fun decode(bytes: ByteArray): ImageBitmap = org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+    fun decode(bytes: ByteArray, max: Int = 0): ImageBitmap = org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
 
     fun shrink(bytes: ByteArray): ByteArray? {
         val src = ImageIO.read(ByteArrayInputStream(bytes)) ?: return null
@@ -52,6 +52,27 @@ object Platform {
         g.dispose()
         return ByteArrayOutputStream().also { ImageIO.write(out, "jpg", it) }.toByteArray()
     }
+
+    /** A plain cover with the artist's initials, for songs that come without a picture. */
+    fun generatedCover(artist: String): ByteArray {
+        val size = 600
+        val out = BufferedImage(size, size, BufferedImage.TYPE_INT_RGB)
+        val g = out.createGraphics()
+        val hue = ((Names.key(artist).hashCode() and 0x7fffffff) % 360) / 360f
+        g.paint = java.awt.GradientPaint(0f, 0f, java.awt.Color.getHSBColor(hue, 0.55f, 0.45f),
+            size.toFloat(), size.toFloat(), java.awt.Color.getHSBColor((hue + 0.11f) % 1f, 0.7f, 0.18f))
+        g.fillRect(0, 0, size, size)
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        g.color = java.awt.Color.WHITE
+        g.font = java.awt.Font("SansSerif", java.awt.Font.BOLD, 220)
+        val initials = artist.split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "K" }
+        g.drawString(initials, (size - g.fontMetrics.stringWidth(initials)) / 2, size / 2 + 75)
+        g.dispose()
+        return ByteArrayOutputStream().also { ImageIO.write(out, "jpg", it) }.toByteArray()
+    }
+
+    /** The phone keeps working in the background while this is on. The computer needs nothing. */
+    fun keepAlive(on: Boolean) {}
 
     fun readTags(file: File): Tags = runCatching {
         val a = AudioFileIO.read(file)

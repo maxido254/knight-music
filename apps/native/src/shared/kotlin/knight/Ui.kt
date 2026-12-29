@@ -62,6 +62,7 @@ fun App() {
         onSurfaceVariant = Mute, outline = Line, surfaceContainer = Panel, surfaceContainerHigh = Panel2, surfaceContainerHighest = Panel2)
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
+          Box(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val wide = maxWidth >= 720.dp
                 Column {
@@ -91,8 +92,12 @@ fun App() {
                     }
                 }
             }
+            // Full-screen panels sit above the tabs and rise above the keyboard, so what is being typed is never covered.
+            m.editing?.let { Edit(m, it) { m.editing = null } }
+            if (m.showDupes) Dupes(m)
+            if (connecting) Connect(m) { connecting = false }
+          }
         }
-        if (connecting) Connect(m) { connecting = false }
     }
 }
 
@@ -143,11 +148,11 @@ private fun Check(label: String, on: Boolean, onChange: (Boolean) -> Unit) =
 /** A cover, taken from the saved copy when there is one. */
 @Composable
 private fun Cover(m: Model, path: String, modifier: Modifier, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(8.dp)) {
-    val image by produceState<ImageBitmap?>(null, path) {
-        value = null
-        if (path.isNotEmpty()) value = withContext(Dispatchers.IO) {
-            Cache.get(m.cfg.publicUrl, path)?.let { f -> runCatching { Platform.decode(f.readBytes()) }.getOrNull() }
-        }
+    val image by produceState<ImageBitmap?>(Thumbs.get(path), path) {
+        value = Thumbs.get(path)
+        if (value == null && path.isNotEmpty()) value = withContext(Dispatchers.IO) {
+            Cache.get(m.cfg.publicUrl, path)?.let { f -> runCatching { Platform.decode(f.readBytes(), 240) }.getOrNull() }
+        }?.also { Thumbs.put(path, it) }
     }
     Box(modifier.clip(shape).background(Panel2), Alignment.Center) {
         val i = image
@@ -161,19 +166,44 @@ private fun Title(text: String) = Text(text, fontWeight = FontWeight.SemiBold, m
 @Composable
 private fun Sub(text: String) = Text(text, color = Mute, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
+/** Small decoded covers kept in memory, so scrolling the list does not decode pictures again. */
+private object Thumbs {
+    private val map = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 120
+    }
+    @Synchronized fun get(path: String): ImageBitmap? = map[path]
+    @Synchronized fun put(path: String, image: ImageBitmap) { map[path] = image }
+}
+
+private fun dupeGroups(songs: List<Song>): List<List<Song>> {
+    val by = LinkedHashMap<String, MutableList<Song>>()
+    for (s in songs) {
+        val k = Names.songKey(s.title, s.artists.firstOrNull().orEmpty())
+        if (k.isNotEmpty()) by.getOrPut(k) { mutableListOf() }.add(s)
+    }
+    return by.values.filter { it.size > 1 }.map { g -> g.sortedBy { it.addedAt } }
+}
+
 private val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel).border(1.dp, Line, RoundedCornerShape(16.dp))
 
 @Composable
 private fun ColumnScope.Songs(m: Model, filter: String, wide: Boolean, onFilter: (String) -> Unit) {
-    var editing by remember { mutableStateOf<Song?>(null) }
     var deleting by remember { mutableStateOf<Song?>(null) }
     val dates = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
+    // The text to search is worked out once per library, not on every key press.
+    val hay = remember(m.lib) { m.lib.songs.map { nameKey("${it.title} ${it.credit} ${it.album}") } }
     val list = remember(m.lib, filter) {
         val q = nameKey(filter)
-        m.lib.songs.filter { q.isEmpty() || q in nameKey("${it.title} ${it.credit} ${it.album}") }
+        if (q.isEmpty()) m.lib.songs else m.lib.songs.filterIndexed { i, _ -> q in hay[i] }
     }
+    val dupes = remember(m.lib) { dupeGroups(m.lib.songs) }
     Field("Search songs, artists, albums", filter, onChange = onFilter)
-    Spacer(Modifier.height(10.dp))
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (dupes.isNotEmpty()) Quiet("Duplicates (${dupes.size})") { m.showDupes = true }
+        Quiet("Sort genres and pictures", m.cfg.ready) { Auto.again(m.hub) }
+    }
+    if (Auto.status.isNotEmpty()) Sub(Auto.status)
+    Spacer(Modifier.height(8.dp))
     if (list.isEmpty()) Sub("No songs yet.")
     else LazyColumn(card.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) {
         items(list, key = { it.id }) { s ->
@@ -189,12 +219,12 @@ private fun ColumnScope.Songs(m: Model, filter: String, wide: Boolean, onFilter:
                     if (wide) Sub("Added ${dates.format(Date(s.addedAt))}" + (if (s.addedBy.isNotEmpty()) " by ${s.addedBy}" else "") +
                         (if (s.genre.isNotEmpty()) " · ${s.genre}" else ""))
                 }
-                if (wide) { Quiet("Edit") { editing = s }; Spacer(Modifier.width(8.dp)); Quiet("Delete", color = Red) { deleting = s } }
+                if (wide) { Quiet("Edit") { m.editing = s }; Spacer(Modifier.width(8.dp)); Quiet("Delete", color = Red) { deleting = s } }
                 else Box {
                     var open by remember { mutableStateOf(false) }
                     IconButton({ open = true }) { Icon(Icons.Filled.MoreVert, "More") }
                     DropdownMenu(open, { open = false }) {
-                        DropdownMenuItem({ Text("Edit") }, { open = false; editing = s })
+                        DropdownMenuItem({ Text("Edit") }, { open = false; m.editing = s })
                         DropdownMenuItem({ Text("Delete", color = Red) }, { open = false; deleting = s })
                     }
                 }
@@ -207,29 +237,75 @@ private fun ColumnScope.Songs(m: Model, filter: String, wide: Boolean, onFilter:
             confirmButton = { TextButton({ m.delete(s); deleting = null }) { Text("Delete", color = Red) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } })
     }
-    editing?.let { s -> Edit(m, s) { editing = null } }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Edit(m: Model, s: Song, close: () -> Unit) {
+    var title by remember(s.id) { mutableStateOf(s.title) }
+    var artists by remember(s.id) { mutableStateOf(s.credit) }
+    var album by remember(s.id) { mutableStateOf(s.album) }
+    var genre by remember(s.id) { mutableStateOf("") }
+    var picture by remember(s.id) { mutableStateOf<java.io.File?>(null) }
+    Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(close) { Text("Cancel") }
+            Text("Edit song", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Button({ m.edit(s, title, artists, album, genre, picture, close) }, enabled = !m.busy && title.isNotBlank()) { Text("Save") }
+        }
+        HorizontalDivider(color = Line)
+        // The buttons stay at the top and this part scrolls, with room under the last box for the keyboard.
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Cover(m, s.cover, Modifier.size(72.dp)); Spacer(Modifier.width(12.dp))
+                Quiet(if (picture == null) "Choose thumbnail" else "Thumbnail ✓") { Platform.pickFiles(true, false) { picture = it.firstOrNull() } }
+            }
+            Field("Title", title) { title = it }
+            Field("Artists (separate with commas)", artists) { artists = it }
+            Field("Album", album) { album = it }
+            Text("Genre", fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(genre.isEmpty(), { genre = "" }, label = {
+                    Text(if (s.genre.isEmpty()) "Automatic" else "Automatic (${s.genre})")
+                })
+                Genres.ALL.forEach { g -> FilterChip(genre == g, { genre = g }, label = { Text(g) }) }
+            }
+            Spacer(Modifier.height(160.dp))
+        }
+    }
 }
 
 @Composable
-private fun Edit(m: Model, s: Song, close: () -> Unit) {
-    var title by remember { mutableStateOf(s.title) }
-    var artists by remember { mutableStateOf(s.credit) }
-    var album by remember { mutableStateOf(s.album) }
-    var picture by remember { mutableStateOf<java.io.File?>(null) }
-    AlertDialog(close, title = { Text("Edit song") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Cover(m, s.cover, Modifier.size(72.dp)); Spacer(Modifier.width(12.dp))
-                    Quiet(if (picture == null) "Choose thumbnail" else "Thumbnail ✓") { Platform.pickFiles(true, false) { picture = it.firstOrNull() } }
+private fun Dupes(m: Model) {
+    val groups = remember(m.lib) { dupeGroups(m.lib.songs) }
+    var sure by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ m.showDupes = false }) { Text("Back") }
+            Text("Duplicates", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+        }
+        HorizontalDivider(color = Line)
+        if (groups.isEmpty()) Text("No duplicates.", Modifier.padding(16.dp))
+        else {
+            Sub("Each group is the same song saved more than once. The earliest one is kept.")
+            Button({ sure = true }, Modifier.padding(16.dp), enabled = !m.busy) { Text("Delete ${groups.sumOf { it.size - 1 }} extra copies") }
+        }
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            items(groups, key = { it.first().id }) { g ->
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    g.forEachIndexed { i, s ->
+                        Text((if (i == 0) "Keep: " else "Extra: ") + s.title + " — " + s.credit, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = if (i == 0) Purple else Color.Unspecified)
+                    }
                 }
-                Field("Title", title) { title = it }
-                Field("Artists (separate with commas)", artists) { artists = it }
-                Field("Album", album) { album = it }
+                HorizontalDivider(color = Line)
             }
-        },
-        confirmButton = { Button({ m.edit(s, title, artists, album, picture, close) }, enabled = !m.busy) { Text("Save") } },
-        dismissButton = { TextButton(close) { Text("Cancel") } })
+        }
+    }
+    if (sure) AlertDialog({ sure = false }, title = { Text("Delete the extra copies?") },
+        text = { Text("The earliest copy of each song stays. This cannot be undone.") },
+        confirmButton = { TextButton({ sure = false; m.deleteMany(groups.flatMap { it.drop(1) }); m.showDupes = false }) { Text("Delete", color = Red) } },
+        dismissButton = { TextButton({ sure = false }) { Text("Cancel") } })
 }
 
 @Composable
@@ -389,19 +465,10 @@ private fun Connect(m: Model, close: () -> Unit) {
         val saved = Config.load()
         if (saved.ready) m.connect(saved, close)
     }
-    AlertDialog(close, title = { Text("Connect your R2 bucket") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Field("Your name", c.name) { c = c.copy(name = it) }
-                Field("Cloudflare Account ID", c.account) { c = c.copy(account = it) }
-                Field("Bucket name", c.bucket) { c = c.copy(bucket = it) }
-                Field("Access Key ID", c.accessKey) { c = c.copy(accessKey = it) }
-                Field("Secret Access Key", c.secretKey, secret = true) { c = c.copy(secretKey = it) }
-                Field("Public bucket URL", c.publicUrl) { c = c.copy(publicUrl = it) }
-                if (m.message.isNotEmpty()) Text(m.message, color = Red)
-            }
-        },
-        confirmButton = {
+    Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(close) { Text("Cancel") }
+            Text("Connect your R2 bucket", Modifier.weight(1f), fontWeight = FontWeight.Bold)
             Button({
                 var url = c.publicUrl.trim().trimEnd('/')
                 if (url.isNotEmpty() && !url.startsWith("http")) url = "https://$url"
@@ -409,6 +476,17 @@ private fun Connect(m: Model, close: () -> Unit) {
                     accessKey = c.accessKey.trim(), secretKey = c.secretKey.trim(), publicUrl = url)
                 if (next.name.isEmpty() || !next.ready) m.toast("Fill in every box") else m.connect(next, close)
             }, enabled = !m.busy) { Text("Connect") }
-        },
-        dismissButton = { TextButton(close) { Text("Cancel") } })
+        }
+        HorizontalDivider(color = Line)
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field("Your name", c.name) { c = c.copy(name = it) }
+            Field("Cloudflare Account ID", c.account) { c = c.copy(account = it) }
+            Field("Bucket name", c.bucket) { c = c.copy(bucket = it) }
+            Field("Access Key ID", c.accessKey) { c = c.copy(accessKey = it) }
+            Field("Secret Access Key", c.secretKey, secret = true) { c = c.copy(secretKey = it) }
+            Field("Public bucket URL", c.publicUrl) { c = c.copy(publicUrl = it) }
+            if (m.message.isNotEmpty()) Text(m.message, color = Red)
+            Spacer(Modifier.height(160.dp))
+        }
+    }
 }

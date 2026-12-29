@@ -8,16 +8,19 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.URLDecoder
 import java.net.URLEncoder
 
 class Tags(val title: String = "", val artist: String = "", val album: String = "", val duration: Double = 0.0, val cover: ByteArray? = null)
 
-class Pending(val file: File, val tags: Tags, val id: String) {
+class Pending(val file: File, val tags: Tags, val id: String, val auto: Boolean = false) {
     var title by mutableStateOf(tags.title)
     var artists by mutableStateOf(tags.artist)
     var status by mutableStateOf("Ready")
 }
+
+class Fetched(val file: File, val thumb: File?, val info: JSONObject)
 
 class Found(val url: String, val title: String, val by: String) {
     var picked by mutableStateOf(false)
@@ -47,8 +50,57 @@ class Model(private val scope: CoroutineScope) {
     private var playList = emptyList<Song>()
     private var loading: Job? = null
 
+    var editing by mutableStateOf<Song?>(null)
+    var showDupes by mutableStateOf(false)
+    private var libraryTag: String? = null
+    private var usedAt = 0L
+
+    // The phone keeps working in the background while this is above zero.
+    private var active = 0
+    private fun begin() = synchronized(this) { if (active++ == 0) Platform.keepAlive(true) }
+    private fun end() = synchronized(this) { if (--active <= 0) { active = 0; Platform.keepAlive(false) } }
+
+    /** What the genre sorter and the picture finder use. */
+    val hub = object : Hub {
+        override fun songs(): List<JSONObject> = runCatching {
+            val a = JSONObject(Cache.rawList() ?: return emptyList()).optJSONArray("songs") ?: return emptyList()
+            (0 until a.length()).map { a.getJSONObject(it) }
+        }.getOrDefault(emptyList())
+
+        override fun change(edit: (MutableList<JSONObject>) -> Unit) {
+            val text = retrying { R2(cfg).update { db -> db.put("songs", JSONArray(songsOf(db).toMutableList().also(edit))) } }
+            apply(text)
+        }
+
+        override fun imageKeys(): Set<String> = lib.artistImages.keys
+
+        override fun addPictures(pictures: Map<String, ByteArray>): Int {
+            val r2 = R2(cfg)
+            val paths = pictures.mapValues { (_, bytes) ->
+                val path = "covers/${sha(bytes, "SHA-1").take(20)}.jpg"
+                val tmp = File.createTempFile("pic", null, Platform.dataDir).apply { writeBytes(bytes) }
+                try { retrying { r2.put(path, tmp, "image/jpeg") } } finally { tmp.delete() }
+                path
+            }
+            var added = 0
+            val text = retrying {
+                added = 0
+                r2.update { db ->
+                    val images = db.getJSONObject("artistImages")
+                    for ((k, v) in paths) if (!images.has(k)) { images.put(k, v); added++ }
+                }
+            }
+            apply(text)
+            return added
+        }
+
+        override fun busy() = active > 0
+        override fun changed() {}
+    }
+
     init {
         Cache.clearParts()
+        scope.launch(Dispatchers.IO) { delay(1500); if (cfg.ready) recover() }
         scope.launch {
             while (true) {
                 if (cfg.ready) refresh()
@@ -99,10 +151,20 @@ class Model(private val scope: CoroutineScope) {
     suspend fun refresh() {
         try {
             val r2 = R2(cfg)
-            val text = io { r2.read().first.toString() }
-            val fresh = parseLibrary(text)
-            if (fresh != lib) { Cache.saveList(text); lib = fresh }
-            used = io { r2.usedBytes() }
+            // One small request says whether anything changed. The whole list is only fetched when it did.
+            val tag = io { r2.call("HEAD", "library.json").etag }
+            if (tag == null || tag != libraryTag) {
+                val text = io { r2.read().first.toString() }
+                val fresh = parseLibrary(text)
+                if (fresh != lib) { Cache.saveList(text); lib = fresh }
+                libraryTag = tag
+            }
+            // Counting the bucket means listing every file, so it is done rarely.
+            if (used == null || System.currentTimeMillis() - usedAt > 15 * 60_000L) {
+                used = io { r2.usedBytes() }
+                usedAt = System.currentTimeMillis()
+            }
+            Auto.start(hub)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (e is R2Error) toast(e.message!!) // no internet: stay quiet and use the saved list
@@ -119,7 +181,7 @@ class Model(private val scope: CoroutineScope) {
 
     fun disconnect() {
         player.stop(); playing = null
-        cfg = Config(); lib = Library(); used = null
+        cfg = Config(); lib = Library(); used = null; libraryTag = null
         Platform.saveVault(null)
     }
 
@@ -161,26 +223,49 @@ class Model(private val scope: CoroutineScope) {
     // ---------------------------------------------------------------- editing
     private fun songsOf(db: JSONObject) = db.getJSONArray("songs").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
 
+    /** Tries again with a pause when the network drops or R2 is busy, so a poor connection does not lose work. */
+    private fun <T> retrying(block: () -> T): T {
+        var wait = 1000L
+        for (attempt in 1..4) {
+            try { return block() }
+            catch (e: R2Error) { if ((e.code < 500 && e.code != 429) || attempt == 4) throw e }
+            catch (e: IOException) { if (attempt == 4) throw e }
+            Thread.sleep(wait)
+            wait *= 3
+        }
+        error("unreachable")
+    }
+
     private fun putImage(r2: R2, image: File): String {
         val small = Platform.shrink(image.readBytes()) ?: error("Could not read that picture")
+        return putCover(r2, small)
+    }
+
+    private fun putCover(r2: R2, small: ByteArray): String {
         val path = "covers/${sha(small, "SHA-1").take(20)}.jpg"
-        val tmp = File(Platform.dataDir, "cover.tmp").apply { writeBytes(small) }
-        r2.put(path, tmp, "image/jpeg")
-        tmp.copyTo(Cache.file(path), overwrite = true)
-        tmp.delete()
+        val tmp = File.createTempFile("cover", null, Platform.dataDir).apply { writeBytes(small) }
+        try {
+            retrying { r2.put(path, tmp, "image/jpeg") }
+            tmp.copyTo(Cache.file(path), overwrite = true)
+        } finally { tmp.delete() }
         return path
     }
 
-    fun edit(song: Song, title: String, artists: String, album: String, picture: File?, onDone: () -> Unit) = work("Saved") {
-        val names = splitArtists(artists).ifEmpty { listOf("Unknown Artist") }
+    fun edit(song: Song, title: String, artists: String, album: String, genre: String, picture: File?, onDone: () -> Unit) = work("Saved") {
+        val names = Names.parseCredit(artists, comma = true).ifEmpty { listOf("Unknown Artist") }
         val text = io {
             val r2 = R2(cfg)
             val cover = picture?.let { putImage(r2, it) }
-            r2.update { db ->
-                songsOf(db).filter { it.optString("id") == song.id }.forEach {
-                    it.put("title", title.trim().ifEmpty { song.title }).put("album", album.trim())
-                        .put("artist", names[0]).put("artists", JSONArray(names)).put("credit", names.joinToString(", "))
-                    if (cover != null) it.put("cover", cover)
+            retrying {
+                r2.update { db ->
+                    songsOf(db).filter { it.optString("id") == song.id }.forEach {
+                        it.put("title", title.trim().ifEmpty { song.title }).put("album", album.trim())
+                            .put("artist", names[0]).put("artists", JSONArray(names)).put("credit", names.joinToString(", "))
+                        if (cover != null) it.put("cover", cover)
+                        // A genre picked by hand is kept; "Automatic" hands the song back to the sorter.
+                        if (genre.isNotBlank()) it.put("category", genre).put("catBy", "admin")
+                        else if (it.str("catBy") == "admin") { it.put("category", ""); it.remove("catBy") }
+                    }
                 }
             }
         }
@@ -188,15 +273,17 @@ class Model(private val scope: CoroutineScope) {
         onDone()
     }
 
-    fun delete(song: Song) = work("Deleted") {
+    fun delete(song: Song) = deleteMany(listOf(song))
+
+    fun deleteMany(songs: List<Song>) = work(if (songs.size == 1) "Deleted" else "${songs.size} songs deleted") {
+        val ids = songs.map { it.id }.toSet()
         val text = io {
             val r2 = R2(cfg)
-            var images = emptySet<String>()
-            val saved = r2.update { db ->
-                db.put("songs", JSONArray(songsOf(db).filter { it.optString("id") != song.id }))
-            }
-            parseLibrary(saved).let { l -> images = (l.songs.flatMap { listOf(it.cover, it.file) } + l.artistImages.values).toSet() }
-            listOf(song.file, song.cover).filter { it.isNotEmpty() && it !in images }.forEach { r2.call("DELETE", it) }
+            val saved = retrying { r2.update { db -> db.put("songs", JSONArray(songsOf(db).filter { it.optString("id") !in ids })) } }
+            val left = parseLibrary(saved)
+            val inUse = (left.songs.flatMap { listOf(it.cover, it.file) } + left.artistImages.values).toSet()
+            songs.flatMap { listOf(it.file, it.cover) }.filter { it.isNotEmpty() && it !in inUse }.distinct()
+                .forEach { runCatching { r2.call("DELETE", it) } }
             saved
         }
         apply(text)
@@ -212,59 +299,141 @@ class Model(private val scope: CoroutineScope) {
     }
 
     // ---------------------------------------------------------------- upload
-    fun add(files: List<File>) = work {
+    private fun fileId(f: File): String {
+        val d = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { input -> val buf = ByteArray(64 * 1024); while (true) { val n = input.read(buf); if (n < 0) break; d.update(buf, 0, n) } }
+        return d.digest().joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    private class Prep(val tags: Tags, val id: String, val key: String)
+
+    /** Adds music files to the upload list. Names are tidied and artists spelled like the rest of the library, as on the web admin. */
+    fun add(files: List<File>, extra: Map<File, Fetched> = emptyMap(), auto: Boolean = false) = work {
+        val known = io { hub.songs() }
+        val keys = known.map { Names.songKey(it) }.filter { it.isNotEmpty() }.toHashSet()
         for (f in files) {
             if (f.extension.lowercase() !in AUDIO) { toast("${f.name}: not a music file"); continue }
-            val (tags, id) = io {
+            val fx = extra[f]
+            val prep = io {
                 val read = Platform.readTags(f)
                 val base = f.nameWithoutExtension.replace('_', ' ')
-                val parts = base.split(" - ", limit = 2)
-                Tags(read.title.ifBlank { parts.last().trim() },
-                    read.artist.ifBlank { if (parts.size == 2) parts[0].trim() else "Unknown Artist" },
-                    read.album, read.duration, read.cover) to sha(f.readBytes()).take(16)
+                val info = fx?.info ?: JSONObject()
+                if (info.str("title").isEmpty()) info.put("title", read.title.ifBlank { base })
+                if (read.artist.isNotBlank() && info.str("artist").isEmpty()) info.put("artist", read.artist)
+                if (read.title.isNotBlank() && info.str("track").isEmpty()) info.put("track", read.title)
+                val meta = Names.fromInfo(info, base) { Online.splitName(it) }
+                val artists = Names.canon(meta.artists, known)
+                val cover = read.cover ?: fx?.thumb?.let { t -> runCatching { t.readBytes() }.getOrNull() }
+                val seconds = read.duration.takeIf { it > 0 } ?: info.optDouble("duration", 0.0)
+                Prep(Tags(meta.title, artists.joinToString(", "), read.album.ifBlank { info.str("album") }, seconds, cover),
+                    fileId(f), Names.songKey(meta.title, artists[0]))
             }
-            val p = Pending(f, tags, id)
-            if (lib.songs.any { it.id == id } || queue.any { it.id == id }) p.status = "Already there"
+            val p = Pending(f, prep.tags, prep.id, auto)
+            if (lib.songs.any { it.id == prep.id } || queue.any { it.id == prep.id } ||
+                (prep.key.isNotEmpty() && prep.key in keys)) p.status = "Already there"
+            if (prep.key.isNotEmpty()) keys.add(prep.key)
             queue.add(p)
         }
     }
 
-    fun publish() = work {
-        var done = 0
-        for (p in queue.filter { it.status == "Ready" || it.status == "Failed" }) {
-            p.status = "Uploading…"
-            try {
-                val text = io {
-                    val r2 = R2(cfg)
-                    val ext = p.file.extension.lowercase()
-                    val path = "music/${p.id}.$ext"
-                    r2.put(path, p.file, if (ext == "mp3") "audio/mpeg" else if (ext == "m4a") "audio/mp4" else "audio/$ext")
-                    var cover: String? = null
-                    p.tags.cover?.let { bytes ->
-                        val tmp = File(Platform.dataDir, "tag.tmp").apply { writeBytes(bytes) }
-                        cover = runCatching { putImage(r2, tmp) }.getOrNull()
-                        tmp.delete()
-                    }
-                    val names = splitArtists(p.artists).ifEmpty { listOf("Unknown Artist") }
-                    val song = JSONObject().put("id", p.id).put("title", p.title.trim().ifEmpty { p.file.nameWithoutExtension })
-                        .put("artist", names[0]).put("artists", JSONArray(names)).put("credit", names.joinToString(", "))
-                        .put("album", p.tags.album).put("durationSec", p.tags.duration).put("size", p.file.length())
-                        .put("format", ext).put("file", path).put("cover", cover ?: JSONObject.NULL)
-                        .put("addedAt", System.currentTimeMillis()).put("addedBy", cfg.name)
-                    p.file.copyTo(Cache.file(path), overwrite = true)
-                    r2.update { db ->
-                        val rest = songsOf(db).filter { it.optString("id") != p.id }
-                        db.put("songs", JSONArray(listOf(song) + rest))
+    private fun mime(ext: String) = when (ext) { "mp3" -> "audio/mpeg"; "m4a" -> "audio/mp4"; else -> "audio/$ext" }
+
+    /** Sends one song and its cover. The list is changed afterwards, for several songs at once. */
+    private fun upload(p: Pending): JSONObject {
+        val r2 = R2(cfg)
+        val ext = p.file.extension.lowercase()
+        val path = "music/${p.id}.$ext"
+        retrying { r2.put(path, p.file, mime(ext)) }
+        val names = Names.parseCredit(p.artists, comma = true).ifEmpty { listOf("Unknown Artist") }
+        val coverBytes = p.tags.cover?.let { Platform.shrink(it) } ?: Platform.generatedCover(names[0])
+        val cover = putCover(r2, coverBytes)
+        p.file.copyTo(Cache.file(path), overwrite = true)
+        return JSONObject().put("id", p.id).put("title", p.title.trim().ifEmpty { p.file.nameWithoutExtension })
+            .put("artist", names[0]).put("artists", JSONArray(names)).put("credit", names.joinToString(", "))
+            .put("album", p.tags.album).put("durationSec", Math.round(p.tags.duration * 10) / 10.0).put("size", p.file.length())
+            .put("format", ext).put("file", path).put("cover", cover)
+            .put("addedAt", System.currentTimeMillis()).put("addedBy", cfg.name)
+    }
+
+    /** Downloaded files are removed once they are in the library. */
+    private fun tidy(p: Pending) {
+        val root = File(Platform.dataDir, "downloads")
+        if (!p.file.path.startsWith(root.path)) return
+        val dir = p.file.parentFile
+        if (dir != null && dir != root) dir.deleteRecursively() else p.file.delete()
+    }
+
+    private suspend fun commit(staged: MutableList<Pair<Pending, JSONObject>>) {
+        if (staged.isEmpty()) return
+        val batch = staged.toList()
+        staged.clear()
+        try {
+            val added = HashSet<String>()
+            val text = io {
+                retrying {
+                    added.clear()
+                    R2(cfg).update { db ->
+                        val songs = songsOf(db)
+                        val ids = songs.map { it.optString("id") }.toHashSet()
+                        val keys = songs.map { Names.songKey(it) }.filter { it.isNotEmpty() }.toHashSet()
+                        val fresh = mutableListOf<JSONObject>()
+                        for ((_, s) in batch) {
+                            val k = Names.songKey(s)
+                            if (s.optString("id") in ids || (k.isNotEmpty() && k in keys)) continue
+                            fresh += s; ids += s.optString("id"); added += s.optString("id")
+                            if (k.isNotEmpty()) keys += k
+                        }
+                        db.put("songs", JSONArray(fresh + songs))
                     }
                 }
-                apply(text)
-                p.status = "Published"; done++
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                p.status = "Failed"; toast(e.message ?: "Upload failed")
             }
+            apply(text)
+            for ((p, _) in batch) { p.status = if (p.id in added) "Published" else "Already there"; tidy(p) }
+            if (added.isNotEmpty()) toast("${added.size} published")
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            for ((p, _) in batch) p.status = "Failed"
+            toast(e.message ?: "Could not save the list")
         }
-        if (done > 0) { toast("$done published"); used = io { R2(cfg).usedBytes() } }
+    }
+
+    /** Uploads the waiting songs and adds them to the library ten at a time, like the web admin. */
+    fun publish(onlyAuto: Boolean = false) = work {
+        val todo = queue.filter { (it.status == "Ready" || it.status == "Failed") && (!onlyAuto || it.auto) }
+        if (todo.isEmpty()) return@work
+        begin()
+        try {
+            val staged = mutableListOf<Pair<Pending, JSONObject>>()
+            for (p in todo) {
+                p.status = "Uploading…"
+                try {
+                    staged += p to io { upload(p) }
+                    p.status = "Added to the list soon…"
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    p.status = "Failed"; toast(e.message ?: "Upload failed")
+                }
+                if (staged.size >= 10) commit(staged)
+            }
+            commit(staged)
+            used?.let { usedAt = 0 }
+        } finally { end() }
+    }
+
+    /** Picks up songs that were downloaded but not yet published when the app was closed or stopped. */
+    private suspend fun recover() {
+        val root = File(Platform.dataDir, "downloads")
+        val files = root.walkTopDown().filter { it.isFile && it.extension.lowercase() in AUDIO }.toList()
+            .filter { f -> queue.none { it.file == f } }
+        if (files.isEmpty()) return
+        val extra = files.associateWith { f ->
+            val dir = f.parentFile
+            val info = dir?.listFiles()?.firstOrNull { it.name.endsWith(".info.json") }
+                ?.let { runCatching { JSONObject(it.readText()) }.getOrNull() } ?: JSONObject()
+            Fetched(f, dir?.listFiles()?.firstOrNull { it.extension.lowercase() in listOf("jpg", "jpeg", "png", "webp") }, info)
+        }
+        add(files, extra, auto = true).join()
+        publish(true).join()
     }
 
     // ---------------------------------------------------------------- download from the laptop
@@ -285,6 +454,13 @@ class Model(private val scope: CoroutineScope) {
     }
 
     fun search(server: String, password: String, query: String, site: String) = work {
+        val link = query.trim()
+        // One pasted video link needs no search: it is picked and ready to download straight away.
+        if (Ytdl.available && link.startsWith("http") && listOf("list=", "/playlist", "/sets/", "/album").none { it in link }) {
+            results.clear()
+            results.add(Found(link, link, "Link").apply { picked = true })
+            return@work
+        }
         if (!Ytdl.available) cfg = cfg.copy(dlServer = server, dlPassword = password)
         results.clear()
         val found = io {
@@ -299,25 +475,35 @@ class Model(private val scope: CoroutineScope) {
     }
 
     fun download(onDone: () -> Unit) = work {
-        val files = mutableListOf<File>()
-        for (item in results.filter { it.picked }) {
-            item.status = "Downloading…"
-            try {
-                files += io {
-                    if (Ytdl.available) Ytdl.fetch(item.url) else laptop("/get", JSONObject().put("url", item.url)).use { r ->
-                        val name = URLDecoder.decode((r.header("X-Filename") ?: "song.mp3").replace("+", "%2B"), "UTF-8")
-                        val out = File(File(Platform.dataDir, "downloads").apply { mkdirs() }, File(name).name)
-                        out.outputStream().use { r.body!!.byteStream().copyTo(it) }
-                        out
+        begin()
+        try {
+            val files = mutableListOf<File>()
+            val extra = mutableMapOf<File, Fetched>()
+            for (item in results.filter { it.picked }) {
+                item.status = "Downloading…"
+                try {
+                    val got = io {
+                        if (Ytdl.available) Ytdl.fetch(item.url) else laptop("/get", JSONObject().put("url", item.url)).use { r ->
+                            val name = URLDecoder.decode((r.header("X-Filename") ?: "song.mp3").replace("+", "%2B"), "UTF-8")
+                            val out = File(File(Platform.dataDir, "downloads").apply { mkdirs() }, File(name).name)
+                            out.outputStream().use { r.body!!.byteStream().copyTo(it) }
+                            Fetched(out, null, JSONObject())
+                        }
                     }
+                    files += got.file; extra[got.file] = got
+                    item.status = "Downloaded"; item.picked = false
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    item.status = e.message ?: "Failed"
                 }
-                item.status = "Downloaded"; item.picked = false
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                item.status = e.message ?: "Failed"
             }
-        }
-        if (files.isNotEmpty()) { add(files).join(); onDone() }
+            if (files.isNotEmpty()) {
+                add(files, extra, auto = true).join()
+                onDone()
+                // Downloaded songs are published by themselves, so they are in the library without another tap.
+                if (cfg.ready) publish(true).join()
+            }
+        } finally { end() }
     }
 
     // ---------------------------------------------------------------- app updates
