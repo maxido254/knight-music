@@ -31,6 +31,8 @@ val AUDIO = listOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav")
 
 class Model(private val scope: CoroutineScope) {
     var cfg by mutableStateOf(Config.load())
+    /** "back" or "new" while the welcome screen is showing; empty otherwise. */
+    var welcome by mutableStateOf(if (cfg.ready) "back" else "")
     var lib by mutableStateOf(Cache.savedList())
     var used by mutableStateOf<Long?>(null)
     var message by mutableStateOf("")
@@ -113,7 +115,7 @@ class Model(private val scope: CoroutineScope) {
 
     init {
         Cache.clearParts()
-        scope.launch(Dispatchers.IO) { delay(1500); if (cfg.ready) recover() }
+        scope.launch(Dispatchers.IO) { delay(1500); if (cfg.ready) { backupSignIn(); recover() } }
         scope.launch {
             while (true) {
                 if (cfg.ready) refresh()
@@ -185,17 +187,22 @@ class Model(private val scope: CoroutineScope) {
         }
     }
 
-    fun connect(next: Config, onDone: () -> Unit) = work("Connected") {
+    /** [restored] is true when the sign-in was found saved from an earlier install. */
+    fun connect(next: Config, onDone: () -> Unit, restored: Boolean = false) = work {
         io { R2(next).read() }
         cfg = next
         io { Platform.saveVault(next.json()) }
-        refresh()
+        welcome = if (restored) "back" else "new"
         onDone()
+        refresh()
     }
+
+    /** Writes the sign-in again, so a copy outside the app exists for the next install to find. */
+    fun backupSignIn() { scope.launch(Dispatchers.IO) { if (cfg.ready) runCatching { Platform.saveVault(cfg.json()) } } }
 
     fun disconnect() {
         player.stop(); playing = null
-        cfg = Config(); lib = Library(); used = null; libraryTag = null
+        cfg = Config(); lib = Library(); used = null; libraryTag = null; welcome = ""
         Platform.saveVault(null)
     }
 

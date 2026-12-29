@@ -27,6 +27,17 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -67,6 +78,7 @@ fun App() {
     SideEffect {
         Back.handler = {
             when {
+                m.welcome.isNotEmpty() -> { m.welcome = ""; true }
                 m.editing != null -> { m.editing = null; true }
                 m.showDupes -> { m.showDupes = false; true }
                 connecting && m.cfg.ready -> { connecting = false; true }
@@ -110,6 +122,13 @@ fun App() {
             m.editing?.let { Edit(m, it) { m.editing = null } }
             if (m.showDupes) Dupes(m)
             if (connecting) Connect(m) { connecting = false }
+            if (m.welcome.isNotEmpty() && !connecting) Welcome(m.cfg.name, m.welcome == "back") { m.welcome = "" }
+            // Asked once: lets this phone keep the sign-in outside the app, so a reinstall signs in by itself.
+            val askVault = remember { m.cfg.ready && !Platform.vaultSaved() && !java.io.File(Platform.dataDir, "vault-asked").exists() }
+            if (askVault) {
+                LaunchedEffect(Unit) { runCatching { java.io.File(Platform.dataDir, "vault-asked").writeText("1") } }
+                Platform.VaultAccess { m.backupSignIn() }
+            }
           }
         }
     }
@@ -487,13 +506,48 @@ private fun PlayerBar(m: Model, s: Song, wide: Boolean) {
     }
 }
 
+/** "Welcome back, admin NAME" with a winking face, or "Welcome NAME" with a party after a new sign-in. Tap to skip. */
+@Composable
+private fun Welcome(name: String, back: Boolean, done: () -> Unit) {
+    val who = name.trim().ifEmpty { "admin" }
+    var wink by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(if (back) 2600 else 3000); done() }
+    LaunchedEffect(Unit) { while (true) { delay(450); wink = !wink } }
+    val loop = rememberInfiniteTransition()
+    val bounce by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse))
+    val rise by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)))
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 180f)) }
+    Box(Modifier.fillMaxSize().background(Bg).clickable(MutableInteractionSource(), null) { done() }, Alignment.Center) {
+        if (!back) repeat(8) { i ->
+            Text(if (i % 2 == 0) "✨" else "🎉", fontSize = 26.sp, modifier = Modifier.graphicsLayer {
+                val p = (rise + i / 8f) % 1f
+                translationY = 120f - 620f * p
+                translationX = (i - 3.5f) * 85f
+                alpha = (1f - p) * appear.value.coerceIn(0f, 1f)
+            })
+        }
+        Column(Modifier.graphicsLayer {
+            scaleX = appear.value; scaleY = appear.value; alpha = appear.value.coerceIn(0f, 1f)
+        }, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (back) (if (wink) "😉" else "😊") else "🎉", fontSize = 88.sp, modifier = Modifier.graphicsLayer {
+                translationY = -28f * bounce
+                rotationZ = if (back && wink) -8f else 0f
+            })
+            Spacer(Modifier.height(10.dp))
+            Text(if (back) "Welcome back," else "Welcome,", fontSize = 20.sp, color = Mute)
+            Text(if (back) "admin $who" else who, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Purple)
+        }
+    }
+}
+
 @Composable
 private fun Connect(m: Model, close: () -> Unit) {
     var c by remember { mutableStateOf(m.cfg) }
     // A sign-in saved by an earlier install is picked up once storage access is allowed.
     Platform.VaultAccess {
         val saved = Config.load()
-        if (saved.ready) m.connect(saved, close)
+        if (saved.ready) m.connect(saved, close, restored = true)
     }
     Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

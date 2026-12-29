@@ -30,6 +30,8 @@ object Platform {
         vault.parentFile.mkdirs()
         vault.writeBytes(Crypt32Util.cryptProtectData(text.toByteArray()))
     }
+    fun vaultSaved(): Boolean = true
+
     fun loadVault(): String? = runCatching { String(Crypt32Util.cryptUnprotectData(vault.readBytes())) }.getOrNull()
 
     @Composable

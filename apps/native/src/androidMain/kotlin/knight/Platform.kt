@@ -51,6 +51,9 @@ object Platform {
         runCatching { vault.parentFile!!.mkdirs(); vault.writeBytes(bytes) }
     }
 
+    /** True when the saved sign-in also exists outside the app, where a reinstall can find it. */
+    fun vaultSaved(): Boolean = runCatching { vault.isFile }.getOrDefault(false)
+
     fun loadVault(): String? = sequenceOf(inner, vault).firstNotNullOfOrNull { f ->
         runCatching {
             val b = f.readBytes()
