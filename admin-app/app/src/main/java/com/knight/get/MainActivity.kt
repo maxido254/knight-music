@@ -1,41 +1,67 @@
 package com.knight.get
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+
+private enum class Tab(val label: String, val glyph: String) {
+    Songs("Songs", "♪"), Find("Find", "🔍"), Web("Web", "🌐"), Transfers("Transfers", "⬇"), Settings("Settings", "⚙")
+}
 
 class MainActivity : ComponentActivity() {
-    private val vm: Downloader by viewModels()
+    private val find: Downloader by viewModels()
+    private val songs: SongsVm by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Edge to edge, so the screen can move above the keyboard instead of being covered by it.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) shared(intent)
-        val colors = darkColorScheme(
-            primary = Color(0xFFB99CFF), onPrimary = Color(0xFF22104A),
-            background = Color(0xFF17131F), surface = Color(0xFF17131F))
-        setContent {
-            MaterialTheme(colors) { Surface(Modifier.fillMaxSize()) { Home(vm) } }
-            LaunchedEffect(vm.downloading) {
-                if (vm.downloading) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
-        }
+        Player.connect(this)
+        setContent { KnightTheme { Root(find, songs) } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Carry on with anything left from before: downloads, uploads and songs waiting for the library.
+        TransferService.start(this)
+        songs.refresh()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -44,55 +70,60 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun shared(intent: Intent) {
-        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.query = it }
+        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { find.query = it }
     }
 }
 
 @Composable
-fun Screen(vm: Downloader) = Column(
-    Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Knight Admin", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-        TextButton(vm::update, enabled = !vm.busy) { Text("Update yt-dlp") }
-    }
-    OutlinedTextField(
-        vm.query, { vm.query = it }, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text("Song name or link") },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { vm.search() }))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(vm.audio, { vm.audio = !vm.audio }, { Text(if (vm.audio) "Audio" else "Video") })
-        FilterChip(vm.soundCloud, { vm.soundCloud = !vm.soundCloud },
-            { Text(if (vm.soundCloud) "SoundCloud" else "YouTube") })
-        FilterChip(vm.playlist, { vm.playlist = !vm.playlist }, { Text("Whole playlist") })
-    }
-    Button(vm::search, Modifier.fillMaxWidth(), enabled = !vm.busy) { Text("Search") }
-    if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    Text(vm.status, style = MaterialTheme.typography.bodySmall)
-    LazyColumn(Modifier.weight(1f)) {
-        items(vm.results, key = { it.url }) { item ->
-            val on = item.url in vm.picked
-            val toggle = { if (on) vm.picked.remove(item.url) else vm.picked.add(item.url); Unit }
-            ListItem(
-                headlineContent = { Text(item.title, maxLines = 2) },
-                supportingContent = {
-                    val time = if (item.seconds > 0) "%d:%02d".format(item.seconds / 60, item.seconds % 60) else ""
-                    Text(vm.progress[item.url] ?: "${item.by}  $time".trim())
-                },
-                leadingContent = { Checkbox(on, { toggle() }) },
-                modifier = Modifier.clickable { toggle() })
+private fun Root(find: Downloader, songs: SongsVm) {
+    var tab by rememberSaveable { mutableStateOf(Tab.Songs) }
+    val holder = rememberSaveableStateHolder()
+    // A link shared into the app opens the Find tab.
+    LaunchedEffect(find.query) { if (find.query.startsWith("http")) tab = Tab.Find }
+    NotificationPermission()
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val active = Queue.jobs.count { !it.done && !it.failed && it.kind == GRAB } + Library.pending
+
+    // The whole screen sits above the keyboard, and the bars are hidden while typing to leave more room.
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            holder.SaveableStateProvider(tab.name) {
+                when (tab) {
+                    Tab.Songs -> SongsScreen(songs, openSettings = { tab = Tab.Settings })
+                    Tab.Find -> FindScreen(find)
+                    Tab.Web -> WebScreen(onQueue = { url, title, height -> find.queue(url, title, height) }, onExit = { tab = Tab.Songs })
+                    Tab.Transfers -> TransfersScreen(songs)
+                    Tab.Settings -> SettingsScreen(songs, find)
+                }
+            }
+        }
+        if (!keyboardOpen) {
+            MiniPlayer()
+            NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
+                Tab.entries.forEach { t ->
+                    NavigationBarItem(
+                        selected = tab == t, onClick = { tab = t },
+                        icon = {
+                            if (t == Tab.Transfers && active > 0)
+                                BadgedBox(badge = { Badge { Text("$active") } }) { Text(t.glyph) }
+                            else Text(t.glyph)
+                        },
+                        label = { Text(t.label) })
+                }
+            }
         }
     }
-    if (vm.results.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton({
-            val all = vm.results.map { it.url }
-            val full = vm.picked.size == all.size
-            vm.picked.clear()
-            if (!full) vm.picked.addAll(all)
-        }) { Text("Select all") }
-        Button(vm::download, Modifier.weight(1f), enabled = vm.picked.isNotEmpty()) {
-            Text("Download ${vm.picked.size}")
-        }
+}
+
+@Composable
+private fun NotificationPermission() {
+    val context = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }
