@@ -1,5 +1,5 @@
-// The Download tab: asks the K-night Downloader app on the admin's laptop (downloader/server.py) for songs,
-// then hands each one to the normal upload queue.
+// The Download tab: gets songs with the yt-dlp built into the admin app. In a plain browser it asks the
+// K-night Downloader on a laptop (downloader/server.py) instead. Each song goes to the normal upload queue.
 const h = (tag, props, ...kids) => {
   const el = Object.assign(document.createElement(tag), props);
   el.append(...kids);
@@ -10,6 +10,50 @@ const saved = (k) => { try { return localStorage.getItem(k) || ''; } catch { ret
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const server = h('input', { type: 'text', value: saved('kn_dl_server'), placeholder: 'https://your-laptop.tail1234.ts.net' });
 const password = h('input', { type: 'password', value: saved('kn_dl_password') });
+
+// The Android app's bridge answers later, through window.knightDone.
+function androidDownloader(native) {
+  const waiting = new Map();
+  let next = 0;
+  window.knightDone = (id, error, result) => {
+    const w = waiting.get(id);
+    if (!w) return;
+    waiting.delete(id);
+    if (error) w.fail(new Error(error)); else w.ok(result);
+  };
+  const ask = (start) => new Promise((ok, fail) => { const id = ++next; waiting.set(id, { ok, fail }); start(id); });
+  return {
+    list: (query, playlist, site) => ask((id) => native.list(id, query, playlist, site)),
+    async get(url) {
+      const { name, type, size } = await ask((id) => native.get(id, url));
+      const parts = [];
+      for (let at = 0; at < size;) { // the song comes over in pieces, to spare the phone's memory
+        const piece = Uint8Array.from(atob(native.read(at)), (c) => c.charCodeAt(0));
+        if (!piece.length) throw new Error('Could not read the downloaded song');
+        parts.push(piece);
+        at += piece.length;
+      }
+      native.clear();
+      return { name, type, data: new Blob(parts) };
+    },
+  };
+}
+const local = window.knightDownloader || (window.KnightNative ? androidDownloader(window.KnightNative) : null);
+
+async function find(query, site) {
+  if (local) return local.list(query, true, site);
+  return (await call('/list', { query, playlist: true, site })).json();
+}
+
+async function fetchSong(url) {
+  if (local) {
+    const { name, type, data } = await local.get(url);
+    return new File([data], name, { type });
+  }
+  const r = await call('/get', { url });
+  const name = decodeURIComponent(r.headers.get('X-Filename') || 'song.mp3');
+  return new File([await r.blob()], name, { type: r.headers.get('Content-Type') || 'audio/mpeg' });
+}
 
 async function call(path, body) {
   let url = server.value.trim().replace(/\/+$/, '');
@@ -49,8 +93,8 @@ const page = h('main', { hidden: true },
     status,
     bar),
   list,
-  settings,
-  h('div', { className: 'm mt' }, 'The laptop running K-night Downloader must be on and online. ',
+  local ? '' : settings,
+  local ? '' : h('div', { className: 'm mt' }, 'The laptop running K-night Downloader must be on and online. ',
     h('a', { href: 'https://github.com/maxido254/knight-music/tree/main/downloader', target: '_blank', rel: 'noopener' }, 'Setup guide')));
 const tab = h('button', {}, 'Download');
 nav.children[0].after(tab);
@@ -95,7 +139,7 @@ async function search() {
   rows = []; list.replaceChildren(); list.hidden = true; bar.hidden = true;
   status.textContent = 'Searching… a long list can take a little while.';
   try {
-    const { songs } = await (await call('/list', { query: input.value, playlist: true, site: site.value })).json();
+    const { songs } = await find(input.value, site.value);
     rows = songs.map((s) => {
       const box = h('input', { type: 'checkbox' });
       const tag = h('span', { className: 'tag', hidden: true });
@@ -121,9 +165,7 @@ async function download() {
     status.textContent = `Downloading ${i + 1} of ${picked.length}…`;
     row.tag.hidden = false; row.tag.className = 'tag'; row.tag.textContent = 'Downloading…';
     try {
-      const r = await call('/get', { url: row.url });
-      const name = decodeURIComponent(r.headers.get('X-Filename') || 'song.mp3');
-      files.push(new File([await r.blob()], name, { type: r.headers.get('Content-Type') || 'audio/mpeg' }));
+      files.push(await fetchSong(row.url));
       row.tag.textContent = 'Downloaded'; row.tag.className = 'tag ok'; row.box.checked = false;
     } catch (e) { row.tag.textContent = 'Failed'; row.tag.className = 'tag bad'; row.note.textContent = e.message; }
   }

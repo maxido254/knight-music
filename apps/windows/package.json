@@ -1,0 +1,19 @@
+{
+  "name": "knight-music-admin",
+  "productName": "K-night Admin",
+  "version": "1.0.0",
+  "description": "K-night Music admin",
+  "author": "maxido254",
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "33.2.0",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.maxido.knightadmin",
+    "files": ["main.js", "preload.js", "downloader.js", "package.json"],
+    "extraResources": [{ "from": "bin", "to": "bin" }],
+    "win": { "target": "nsis" },
+    "nsis": { "artifactName": "K-night-Admin-Setup.exe" }
+  }
+}

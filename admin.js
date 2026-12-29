@@ -821,6 +821,7 @@ function step(d) {
   player.index = player.shuffle ? Math.floor(Math.random() * player.list.length) : (player.index + d + player.list.length) % player.list.length;
   loadCurrent();
 }
+audio.addEventListener('ended', () => navigator.serviceWorker?.controller?.postMessage({ keep: audio.src }));
 audio.addEventListener('ended', () => { if (player.repeat) { audio.currentTime = 0; audio.play(); } else step(1); });
 audio.addEventListener('play', renderBar);
 audio.addEventListener('pause', renderBar);

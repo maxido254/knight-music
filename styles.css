@@ -84,3 +84,6 @@ body.has-player #toasts{bottom:100px}
 #sorting{padding:8px 20px;font-size:13px;color:var(--mute);border-bottom:1px solid var(--line)}
 
 label.item{color:inherit;margin:0;font-size:inherit;cursor:pointer}
+
+/* Only draw the rows on screen, so long song lists stay smooth */
+.item{content-visibility:auto;contain-intrinsic-size:auto 76px}
