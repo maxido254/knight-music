@@ -450,7 +450,7 @@ private fun Updates(m: Model) {
             legacy = it.optBoolean("legacy", true); loaded = true
         }
     }
-    Column(card.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(card.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Field("Lowest version allowed", min) { min = it }
         Field("Message", note) { note = it }
         Check("Switch off older versions when I release a new one", auto) { auto = it }
