@@ -6,5 +6,5 @@ import java.io.File
 object Ytdl {
     const val available = false
     fun search(query: String, site: String): List<Found> = error("Not available")
-    fun fetch(url: String): File = error("Not available")
+    fun fetch(url: String): Fetched = error("Not available")
 }

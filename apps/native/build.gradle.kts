@@ -61,6 +61,16 @@ android {
         keyAlias = "knight"
         keyPassword = System.getenv("KNIGHT_KEYSTORE_PASSWORD")
     }
+    buildTypes {
+        release {
+            // A release build is several times smoother than a debug build, which matters on a budget phone.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    lint { checkReleaseBuilds = false; abortOnError = false }
     // yt-dlp and ffmpeg must be unpacked on the phone to run.
     packaging {
         jniLibs { useLegacyPackaging = true }

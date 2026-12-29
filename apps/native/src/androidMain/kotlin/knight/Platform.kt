@@ -80,7 +80,19 @@ object Platform {
         return c.activeNetwork != null && !c.isActiveNetworkMetered
     }
 
-    fun decode(bytes: ByteArray): ImageBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap()
+    /** Decodes a picture. A [max] side keeps small list covers small, which matters on a phone with little memory. */
+    fun decode(bytes: ByteArray, max: Int = 0): ImageBitmap {
+        val o = BitmapFactory.Options()
+        if (max > 0) {
+            o.inJustDecodeBounds = true
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+            var n = 1
+            while (minOf(o.outWidth, o.outHeight) / (n * 2) >= max) n *= 2
+            o.inJustDecodeBounds = false
+            o.inSampleSize = n
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o).asImageBitmap()
+    }
 
     fun shrink(bytes: ByteArray): ByteArray? {
         val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
@@ -88,6 +100,38 @@ object Platform {
         val square = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
         val out = Bitmap.createScaledBitmap(square, minOf(600, side), minOf(600, side), true)
         return ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 86, it) }.toByteArray()
+    }
+
+    /** A plain cover with the artist's initials, for songs that come without a picture. */
+    fun generatedCover(artist: String): ByteArray {
+        val size = 600
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        val hue = ((Names.key(artist).hashCode() and 0x7fffffff) % 360).toFloat()
+        val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(0f, 0f, size.toFloat(), size.toFloat(),
+                android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.55f, 0.45f)),
+                android.graphics.Color.HSVToColor(floatArrayOf((hue + 40f) % 360f, 0.7f, 0.18f)),
+                android.graphics.Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), fill)
+        val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textAlign = android.graphics.Paint.Align.CENTER
+            textSize = 220f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val initials = artist.split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "K" }
+        canvas.drawText(initials, size / 2f, size / 2f + 75f, text)
+        return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+    }
+
+    /** Keeps downloads and uploads going when the app is not on screen. */
+    fun keepAlive(on: Boolean) {
+        runCatching {
+            val i = Intent(app, WorkService::class.java)
+            if (on) app.startForegroundService(i) else app.stopService(i)
+        }
     }
 
     fun readTags(file: File): Tags {

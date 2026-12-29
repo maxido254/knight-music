@@ -16,6 +16,7 @@ class KnightApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Platform.app = this
+        Ytdl.warmUp() // starts yt-dlp in the background so the first download does not wait for it
     }
 }
 
@@ -44,6 +45,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerForActivityResult(ActivityResultContracts.RequestPermission()) { }.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
         Platform.picker = { images, many, callback ->
             onPicked = callback
             picker.launch(Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)

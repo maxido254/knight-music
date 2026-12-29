@@ -54,7 +54,6 @@ fun nameKey(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.
 fun splitArtists(s: String) = s.split(Regex("\\s*(?:;|,|/|×|\\s+feat\\.?\\s+|\\s+ft\\.?\\s+|\\s+x\\s+)\\s*", RegexOption.IGNORE_CASE))
     .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy(::nameKey)
 
-private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
 
 fun parseLibrary(text: String): Library {
     val j = JSONObject(text)
@@ -183,6 +182,7 @@ object Cache {
         list.delete()
         tmp.renameTo(list)
     }
+    fun rawList(): String? = runCatching { list.readText() }.getOrNull()
     fun savedList() = runCatching { parseLibrary(list.readText()) }.getOrDefault(Library())
 
     /** Returns the saved file, downloading it first if needed. A broken download is never kept. */
