@@ -511,33 +511,52 @@ private fun PlayerBar(m: Model, s: Song, wide: Boolean) {
 @Composable
 private fun Welcome(name: String, back: Boolean, done: () -> Unit) {
     val who = name.trim().ifEmpty { "admin" }
+    // A few friends get their own greeting, whatever the capital letters.
+    val friend = when (name.trim().lowercase()) { "shii" -> "Max"; "neo", "eve" -> "Izooh"; else -> null }
     var wink by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(if (back) 2600 else 3000); done() }
-    LaunchedEffect(Unit) { while (true) { delay(450); wink = !wink } }
+    var step by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) { delay(if (friend != null) 3600 else if (back) 2600 else 3000); done() }
+    LaunchedEffect(Unit) { while (true) { delay(450); wink = !wink; step++ } }
     val loop = rememberInfiniteTransition()
     val bounce by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse))
     val rise by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)))
     val appear = remember { Animatable(0f) }
     LaunchedEffect(Unit) { appear.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 180f)) }
     Box(Modifier.fillMaxSize().background(Bg).clickable(MutableInteractionSource(), null) { done() }, Alignment.Center) {
-        if (!back) repeat(8) { i ->
-            Text(if (i % 2 == 0) "✨" else "🎉", fontSize = 26.sp, modifier = Modifier.graphicsLayer {
-                val p = (rise + i / 8f) % 1f
+        if (!back || friend != null) repeat(if (friend != null) 12 else 8) { i ->
+            val bits = if (friend != null) listOf("💕", "😘", "💋", "😂") else listOf("✨", "🎉")
+            Text(bits[i % bits.size], fontSize = 26.sp, modifier = Modifier.graphicsLayer {
+                val n = if (friend != null) 12f else 8f
+                val p = (rise + i / n) % 1f
                 translationY = 120f - 620f * p
-                translationX = (i - 3.5f) * 85f
+                translationX = (i - (n - 1) / 2f) * (if (friend != null) 60f else 85f)
                 alpha = (1f - p) * appear.value.coerceIn(0f, 1f)
             })
         }
         Column(Modifier.graphicsLayer {
             scaleX = appear.value; scaleY = appear.value; alpha = appear.value.coerceIn(0f, 1f)
         }, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(if (back) (if (wink) "😉" else "😊") else "🎉", fontSize = 88.sp, modifier = Modifier.graphicsLayer {
+            val face = when {
+                friend != null -> listOf("😘", "😏", "😍", "😉")[step % 4]
+                back -> if (wink) "😉" else "😊"
+                else -> "🎉"
+            }
+            Text(face, fontSize = 88.sp, modifier = Modifier.graphicsLayer {
                 translationY = -28f * bounce
-                rotationZ = if (back && wink) -8f else 0f
+                rotationZ = if (friend != null) (if (wink) -14f else 14f) else if (back && wink) -8f else 0f
+                if (friend != null) { scaleX = 1f + 0.12f * bounce; scaleY = 1f + 0.12f * bounce }
             })
             Spacer(Modifier.height(10.dp))
-            Text(if (back) "Welcome back," else "Welcome,", fontSize = 20.sp, color = Mute)
-            Text(if (back) "admin $who" else who, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Purple)
+            if (friend != null) {
+                Text("$friend says hi 😂", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Purple, modifier = Modifier.graphicsLayer {
+                    scaleX = 1f + 0.06f * bounce; scaleY = 1f + 0.06f * bounce
+                })
+                Spacer(Modifier.height(6.dp))
+                Text(if (back) "Welcome back, admin $who" else "Welcome, $who", fontSize = 16.sp, color = Mute)
+            } else {
+                Text(if (back) "Welcome back," else "Welcome,", fontSize = 20.sp, color = Mute)
+                Text(if (back) "admin $who" else who, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Purple)
+            }
         }
     }
 }
