@@ -279,7 +279,7 @@ private fun Edit(m: Model, s: Song, close: () -> Unit) {
     var title by remember(s.id) { mutableStateOf(s.title) }
     var artists by remember(s.id) { mutableStateOf(s.credit) }
     var album by remember(s.id) { mutableStateOf(s.album) }
-    var genre by remember(s.id) { mutableStateOf("") }
+    var genre by remember(s.id) { mutableStateOf(if (s.genreBy == "admin") s.genre else "") }
     var picture by remember(s.id) { mutableStateOf<java.io.File?>(null) }
     Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -300,7 +300,7 @@ private fun Edit(m: Model, s: Song, close: () -> Unit) {
             Text("Genre", fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(genre.isEmpty(), { genre = "" }, label = {
-                    Text(if (s.genre.isEmpty()) "Automatic" else "Automatic (${s.genre})")
+                    Text(if (s.genre.isEmpty() || s.genreBy == "admin") "Automatic" else "Automatic (${s.genre})")
                 })
                 Genres.ALL.forEach { g -> FilterChip(genre == g, { genre = g }, label = { Text(g) }) }
             }

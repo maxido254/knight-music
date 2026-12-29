@@ -59,9 +59,13 @@ object Auto {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var running = false
 
-    fun start(hub: Hub) {
-        if (running) return
+    @Volatile private var last = 0L
+
+    /** Runs at most every half hour by itself, so a failing lookup is not repeated every minute. */
+    fun start(hub: Hub, force: Boolean = false) {
+        if (running || (!force && System.currentTimeMillis() - last < 30 * 60_000L)) return
         running = true
+        last = System.currentTimeMillis()
         scope.launch {
             try { Sorter.run(hub) { status = it }; Pictures.run(hub) { status = it } }
             catch (e: Exception) { status = "Automatic sorting stopped: ${e.message}" }
@@ -72,7 +76,7 @@ object Auto {
     fun again(hub: Hub) {
         Sorter.forget()
         Pictures.forget()
-        start(hub)
+        start(hub, force = true)
     }
 }
 

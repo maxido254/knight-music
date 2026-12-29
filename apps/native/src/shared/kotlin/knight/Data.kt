@@ -41,7 +41,7 @@ data class Config(
 data class Song(
     val id: String, val title: String, val artists: List<String>, val album: String,
     val duration: Double, val size: Long, val file: String, val cover: String, val addedAt: Long,
-    val addedBy: String, val genre: String,
+    val addedBy: String, val genre: String, val genreBy: String = "",
 ) {
     val credit get() = artists.joinToString(", ")
 }
@@ -63,10 +63,10 @@ fun parseLibrary(text: String): Library {
         val a = s.optJSONArray("artists")
         val artists = if (a != null && a.length() > 0) (0 until a.length()).map { a.getString(it) } else listOf(s.str("artist"))
         Song(s.str("id"), s.str("title"), artists, s.str("album"), s.optDouble("durationSec", 0.0), s.optLong("size"),
-            s.str("file"), s.str("cover"), s.optLong("addedAt"), s.str("addedBy"), s.str("category").ifEmpty { s.str("genre") })
+            s.str("file"), s.str("cover"), s.optLong("addedAt"), s.str("addedBy"), s.str("category").ifEmpty { s.str("genre") }, s.str("catBy"))
     }
     val images = j.optJSONObject("artistImages") ?: JSONObject()
-    return Library(songs, images.keys().asSequence().associateWith { images.getString(it) })
+    return Library(songs.distinctBy { it.id }, images.keys().asSequence().associateWith { images.getString(it) })
 }
 
 private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }

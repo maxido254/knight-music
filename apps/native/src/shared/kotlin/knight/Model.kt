@@ -353,6 +353,8 @@ class Model(private val scope: CoroutineScope) {
             if (lib.songs.any { it.id == prep.id } || queue.any { it.id == prep.id } ||
                 (prep.key.isNotEmpty() && prep.key in keys)) p.status = "Already there"
             if (prep.key.isNotEmpty()) keys.add(prep.key)
+            // A download that is already in the library is not kept, or it would come back at every start.
+            if (p.status == "Already there" && auto) tidy(p)
             queue.add(p)
         }
     }
