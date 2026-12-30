@@ -47,7 +47,7 @@ import java.util.Date
 import java.util.Locale
 
 /** Lets the phone's Back button close the panel that is open. */
-object Back { var handler: (() -> Boolean)? = null }
+object Back { var handler: (() -> Boolean)? = null; var hidden: (() -> Unit)? = null }
 
 val Purple = Color(0xFF9B4DFF)
 private val Bg = Color(0xFF0F0F12)
@@ -78,6 +78,7 @@ fun App() {
         onSurfaceVariant = Mute, outline = Line, surfaceContainer = Panel, surfaceContainerHigh = Panel2, surfaceContainerHighest = Panel2)
     // Android's Back button closes an open panel before it minimizes the app.
     SideEffect {
+        Back.hidden = { m.hidden() }
         Back.handler = {
             when {
                 m.welcome.isNotEmpty() -> { m.welcome = ""; true }
@@ -437,6 +438,15 @@ private fun ColumnScope.Downloads(m: Model, sent: () -> Unit) {
 private fun Settings(m: Model) {
     LaunchedEffect(m.lib, m.keepAll) { m.measureSaved() }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (Platform.ringtones) Column(card.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Playing music", fontWeight = FontWeight.Bold)
+            Check("Play in the background", m.background) { m.setBackground(it) }
+            Sub(if (m.background) "The music keeps playing when you leave the app or the screen turns off."
+                else "The music pauses when you leave the app or the screen turns off.")
+            Check("Pause when another app plays", m.yields) { m.setYields(it) }
+            Sub(if (m.yields) "A call, a video or another music app pauses this one, and it carries on afterwards when it can."
+                else "This app keeps playing even when another app is making sound. Unplugging headphones still pauses it.")
+        }
         Column(card.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("On this phone", fontWeight = FontWeight.Bold)
             Check("Save all songs on this phone", m.keepAll) { m.saveAll(it) }

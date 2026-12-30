@@ -43,6 +43,11 @@ class MainActivity : ComponentActivity() {
         out
     }.getOrNull()
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) Back.hidden?.invoke()
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (android.os.Build.VERSION.SDK_INT >= 33) {

@@ -48,13 +48,14 @@ class Model(private val scope: CoroutineScope) {
         pl.onFocus = { what ->
             when (what) {
                 "pause" -> if (isPlaying) { pl.pause(); isPlaying = false; interrupted = true }
-                "stop" -> if (isPlaying) { pl.pause(); isPlaying = false }
+                "stop", "unplug" -> if (isPlaying) { pl.pause(); isPlaying = false }
                 "resume" -> if (interrupted && !isPlaying) { pl.resume(); isPlaying = true }
             }
             if (what != "pause") interrupted = false
         }
     }
     private var interrupted = false
+    init { player.yields = !File(Platform.dataDir, "no-yield").exists() }
     var playing by mutableStateOf<Song?>(null)
     var isPlaying by mutableStateOf(false)
     var position by mutableStateOf(0.0)
@@ -73,6 +74,19 @@ class Model(private val scope: CoroutineScope) {
         keepAll = on
         if (on) keepFlag.writeText("1") else keepFlag.delete()
     }
+    /** Music keeps playing when the app is left. On unless switched off. */
+    private val noBackground = File(Platform.dataDir, "no-background")
+    var background by mutableStateOf(!noBackground.exists())
+        private set
+    fun setBackground(on: Boolean) { background = on; if (on) noBackground.delete() else noBackground.writeText("1") }
+    /** The music pauses when another app starts playing, or a call comes in. On unless switched off. */
+    private val noYield = File(Platform.dataDir, "no-yield")
+    var yields by mutableStateOf(!noYield.exists())
+        private set
+    fun setYields(on: Boolean) { yields = on; player.yields = on; if (on) noYield.delete() else noYield.writeText("1") }
+    /** Called when the app leaves the screen. */
+    fun hidden() { if (!background && isPlaying) toggle() }
+    private var serviceOn = false
     var savedBytes by mutableStateOf(0L)
     var savedCount by mutableStateOf(0)
     fun measureSaved() { scope.launch(Dispatchers.IO) { savedBytes = Cache.songBytes(); savedCount = Cache.songCount() } }
@@ -140,6 +154,8 @@ class Model(private val scope: CoroutineScope) {
             while (true) {
                 position = player.position()
                 length = player.duration()
+                val want = background && playing != null
+                if (want != serviceOn) { serviceOn = want; Platform.playService(want) }
                 delay(500)
             }
         }

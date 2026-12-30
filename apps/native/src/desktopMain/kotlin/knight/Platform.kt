@@ -82,6 +82,7 @@ object Platform {
 
     /** The phone keeps working in the background while this is on. The computer needs nothing. */
     fun keepAlive(on: Boolean) {}
+    fun playService(on: Boolean) {}
 
     fun readTags(file: File): Tags = runCatching {
         val a = AudioFileIO.read(file)
@@ -102,6 +103,7 @@ object Platform {
 class Player(private val onEnd: () -> Unit) {
     private var media: MediaPlayer? = null
     var onFocus: (String) -> Unit = {}
+    var yields = true
 
     init {
         javafx.application.Platform.setImplicitExit(false)

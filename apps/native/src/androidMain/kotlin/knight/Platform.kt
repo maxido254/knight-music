@@ -146,6 +146,14 @@ object Platform {
         }
     }
 
+    /** Keeps the music alive in the background while on. */
+    fun playService(on: Boolean) {
+        runCatching {
+            val i = Intent(app, PlayService::class.java)
+            if (on) app.startForegroundService(i) else app.stopService(i)
+        }
+    }
+
     fun readTags(file: File): Tags {
         val r = MediaMetadataRetriever()
         return try {
@@ -174,8 +182,11 @@ class Player(private val onEnd: () -> Unit) {
     /** "pause" for a call or another app, "stop" when another app takes over for good, "resume" when the sound is free again. */
     var onFocus: (String) -> Unit = {}
 
+    /** Off: other apps playing sound do not pause this one. */
+    var yields = true
+
     private val noisy = object : android.content.BroadcastReceiver() {
-        override fun onReceive(c: Context?, i: Intent?) { onFocus("stop") }
+        override fun onReceive(c: Context?, i: Intent?) { onFocus("unplug") }
     }
 
     private fun take() {
@@ -184,6 +195,7 @@ class Player(private val onEnd: () -> Unit) {
             val req = focus ?: android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setOnAudioFocusChangeListener { change ->
+                    if (!yields) return@setOnAudioFocusChangeListener
                     when (change) {
                         android.media.AudioManager.AUDIOFOCUS_LOSS -> onFocus("stop")
                         android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> onFocus("pause")
