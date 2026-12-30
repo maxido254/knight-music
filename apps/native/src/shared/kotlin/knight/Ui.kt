@@ -414,9 +414,10 @@ private fun ColumnScope.Downloads(m: Model, sent: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Button({ m.search(server, password, query, if (cloud) "soundcloud" else "youtube") }, enabled = query.isNotBlank() && !m.busy) { Text("Search") }
         Quiet(if (cloud) "SoundCloud" else "YouTube") { cloud = !cloud }
-        if (!Ytdl.available) Quiet("Server") { settings = !settings }
+        Quiet("Server") { settings = !settings }
     }
     if (settings) {
+        if (Ytdl.available) Text("Optional. When the laptop server answers it is used, and when it does not this phone downloads by itself.", color = Mute, fontSize = 12.sp)
         Field("Laptop server address", server) { server = it }
         Field("Downloader password", password, secret = true) { password = it }
     }

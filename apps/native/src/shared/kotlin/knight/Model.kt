@@ -468,11 +468,26 @@ class Model(private val scope: CoroutineScope) {
     }
 
     // ---------------------------------------------------------------- download from the laptop
+    /** The laptop is tried first when it is filled in. When it does not answer, the phone's own downloader takes over. */
+    private val serverFilled get() = cfg.dlServer.isNotBlank() && cfg.dlPassword.isNotEmpty()
+    private var serverDownUntil = 0L
+    private val serverUsable get() = serverFilled && (!Ytdl.available || System.currentTimeMillis() > serverDownUntil)
+    private fun <T> viaServer(server: () -> T, phone: () -> T): T {
+        if (!serverUsable) return phone()
+        return try { server().also { serverDownUntil = 0L } }
+        catch (e: Exception) {
+            if (e is CancellationException || !Ytdl.available) throw e
+            // Skip the server for a few minutes, so the next songs do not each wait for it.
+            serverDownUntil = System.currentTimeMillis() + 3 * 60_000
+            phone()
+        }
+    }
+
     private fun laptop(path: String, body: JSONObject): okhttp3.Response {
         var url = cfg.dlServer.trim().trimEnd('/')
         require(url.isNotEmpty() && cfg.dlPassword.isNotEmpty()) { "Fill in the server address and password first." }
         if (!url.startsWith("http")) url = "https://$url"
-        val r = http.newCall(Request.Builder().url(url + path)
+        val r = http.newBuilder().connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS).build().newCall(Request.Builder().url(url + path)
             // The downloader only answers the admin website's origin.
             .header("Origin", "https://maxido254.github.io")
             .header("Authorization", "Bearer " + URLEncoder.encode(cfg.dlPassword, "UTF-8").replace("+", "%20"))
@@ -492,15 +507,19 @@ class Model(private val scope: CoroutineScope) {
             results.add(Found(link, link, "Link").apply { picked = true })
             return@work
         }
-        if (!Ytdl.available) cfg = cfg.copy(dlServer = server, dlPassword = password)
+        if (server != cfg.dlServer || password != cfg.dlPassword) {
+            if (server != cfg.dlServer) serverDownUntil = 0L
+            cfg = cfg.copy(dlServer = server, dlPassword = password)
+            if (cfg.ready) Platform.saveVault(cfg.json())
+        }
         results.clear()
         val found = io {
-            if (Ytdl.available) return@io Ytdl.search(query, site)
-            Platform.saveVault(cfg.json())
-            laptop("/list", JSONObject().put("query", query).put("playlist", true).put("site", site)).use { r ->
-                val a = JSONObject(r.body!!.string()).getJSONArray("songs")
-                (0 until a.length()).map { a.getJSONObject(it) }.map { Found(it.getString("url"), it.getString("title"), it.optString("by")) }
-            }
+            viaServer({
+                laptop("/list", JSONObject().put("query", query).put("playlist", true).put("site", site)).use { r ->
+                    val a = JSONObject(r.body!!.string()).getJSONArray("songs")
+                    (0 until a.length()).map { a.getJSONObject(it) }.map { Found(it.getString("url"), it.getString("title"), it.optString("by")) }
+                }
+            }, { Ytdl.search(query, site) })
         }
         results.addAll(found)
     }
@@ -514,12 +533,14 @@ class Model(private val scope: CoroutineScope) {
                 item.status = "Downloading…"
                 try {
                     val got = io {
-                        if (Ytdl.available) Ytdl.fetch(item.url) else laptop("/get", JSONObject().put("url", item.url)).use { r ->
-                            val name = URLDecoder.decode((r.header("X-Filename") ?: "song.mp3").replace("+", "%2B"), "UTF-8")
-                            val out = File(File(Platform.dataDir, "downloads").apply { mkdirs() }, File(name).name)
-                            out.outputStream().use { r.body!!.byteStream().copyTo(it) }
-                            Fetched(out, null, JSONObject())
-                        }
+                        viaServer({
+                            laptop("/get", JSONObject().put("url", item.url)).use { r ->
+                                val name = URLDecoder.decode((r.header("X-Filename") ?: "song.mp3").replace("+", "%2B"), "UTF-8")
+                                val out = File(File(Platform.dataDir, "downloads").apply { mkdirs() }, File(name).name)
+                                try { out.outputStream().use { r.body!!.byteStream().copyTo(it) } } catch (e: Exception) { out.delete(); throw e }
+                                Fetched(out, null, JSONObject())
+                            }
+                        }, { Ytdl.fetch(item.url) })
                     }
                     files += got.file; extra[got.file] = got
                     item.status = "Downloaded"; item.picked = false
