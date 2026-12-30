@@ -62,6 +62,9 @@ object Platform {
         }.getOrNull()
     }
 
+    /** A reinstall can find the saved sign-in, after asking for file access. */
+    const val restoresSignIn = true
+
     /** Asks once for the access the saved sign-in needs, then reports it. */
     @Composable
     fun VaultAccess(onGranted: () -> Unit) {

@@ -225,10 +225,17 @@ private fun ColumnScope.Songs(m: Model, filter: String, wide: Boolean, onFilter:
     var deleting by remember { mutableStateOf<Song?>(null) }
     val dates = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
     // The text to search is worked out once per library, not on every key press.
-    val hay = remember(m.lib) { m.lib.songs.map { nameKey("${it.title} ${it.credit} ${it.album}") } }
-    val list = remember(m.lib, filter) {
+    // It is built in the background, so opening the app never waits for it. Until it is ready, search reads the plain text.
+    val hay by produceState<List<String>?>(null, m.lib) {
+        value = null
+        value = withContext(Dispatchers.Default) { m.lib.songs.map { nameKey("${it.title} ${it.credit} ${it.album}") } }
+    }
+    val list = remember(m.lib, filter, hay) {
         val q = nameKey(filter)
-        if (q.isEmpty()) m.lib.songs else m.lib.songs.filterIndexed { i, _ -> q in hay[i] }
+        val index = hay
+        if (q.isEmpty()) m.lib.songs
+        else if (index != null && index.size == m.lib.songs.size) m.lib.songs.filterIndexed { i, _ -> q in index[i] }
+        else { val plain = filter.trim().lowercase(); m.lib.songs.filter { plain in "${it.title} ${it.credit} ${it.album}".lowercase() } }
     }
     val dupes = remember(m.lib) { dupeGroups(m.lib.songs) }
     Field("Search songs, artists, albums", filter, onChange = onFilter)
@@ -564,10 +571,24 @@ private fun Welcome(name: String, back: Boolean, done: () -> Unit) {
 @Composable
 private fun Connect(m: Model, close: () -> Unit) {
     var c by remember { mutableStateOf(m.cfg) }
+    // On a reinstall the saved sign-in is looked for first, so the empty form is not flashed at the person.
+    var looking by remember { mutableStateOf(Platform.restoresSignIn) }
+    LaunchedEffect(Unit) { delay(6000); looking = false }
     // A sign-in saved by an earlier install is picked up once storage access is allowed.
     Platform.VaultAccess {
         val saved = Config.load()
-        if (saved.ready) m.connect(saved, close, restored = true)
+        if (saved.ready) m.connect(saved, close, restored = true) else looking = false
+    }
+    if (looking) {
+        Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding().padding(24.dp),
+            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Looking for your saved sign-in…", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Sub("If this is the first time on this phone, it will ask to enter your details.")
+            Spacer(Modifier.height(12.dp))
+            TextButton({ looking = false }) { Text("Enter details instead") }
+        }
+        return
     }
     Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

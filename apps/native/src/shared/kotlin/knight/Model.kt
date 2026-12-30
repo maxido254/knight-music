@@ -115,7 +115,7 @@ class Model(private val scope: CoroutineScope) {
 
     init {
         Cache.clearParts()
-        scope.launch(Dispatchers.IO) { delay(1500); if (cfg.ready) { backupSignIn(); recover() } }
+        scope.launch(Dispatchers.IO) { delay(1500); cleanDownloads(); if (cfg.ready) { backupSignIn(); recover() } }
         scope.launch {
             while (true) {
                 if (cfg.ready) refresh()
@@ -443,6 +443,14 @@ class Model(private val scope: CoroutineScope) {
     }
 
     /** Picks up songs that were downloaded but not yet published when the app was closed or stopped. */
+    /** Removes the folders of downloads that were cut off, which hold no finished song. */
+    private fun cleanDownloads() {
+        val root = File(Platform.dataDir, "downloads")
+        root.listFiles()?.filter { it.isDirectory && System.currentTimeMillis() - it.lastModified() > 120_000 }?.forEach { dir ->
+            if (dir.walkTopDown().none { it.isFile && it.extension.lowercase() in AUDIO }) dir.deleteRecursively()
+        }
+    }
+
     private suspend fun recover() {
         val root = File(Platform.dataDir, "downloads")
         val files = root.walkTopDown().filter { it.isFile && it.extension.lowercase() in AUDIO }.toList()

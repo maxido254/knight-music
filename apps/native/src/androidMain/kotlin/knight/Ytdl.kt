@@ -99,6 +99,7 @@ object Ytdl {
                 return Fetched(audio, thumb, info)
             } catch (e: Exception) { last = e }
         }
+        dir.deleteRecursively()
         throw last ?: IOException("Download failed")
     }
 }
