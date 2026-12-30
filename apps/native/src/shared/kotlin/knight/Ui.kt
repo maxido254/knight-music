@@ -39,6 +39,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -80,6 +81,7 @@ fun App() {
         Back.handler = {
             when {
                 m.welcome.isNotEmpty() -> { m.welcome = ""; true }
+                m.ringing != null -> { m.ringing = null; true }
                 m.editing != null -> { m.editing = null; true }
                 m.showDupes -> { m.showDupes = false; true }
                 connecting && m.cfg.ready -> { connecting = false; true }
@@ -121,6 +123,7 @@ fun App() {
             }
             // Full-screen panels sit above the tabs and rise above the keyboard, so what is being typed is never covered.
             m.editing?.let { Edit(m, it) { m.editing = null } }
+            m.ringing?.let { RingtoneMaker(m, it) { m.ringing = null } }
             if (m.showDupes) Dupes(m)
             if (connecting) Connect(m) { connecting = false }
             if (m.welcome.isNotEmpty() && !connecting) Welcome(m.cfg.name, m.welcome == "back") { m.welcome = "" }
@@ -266,6 +269,7 @@ private fun ColumnScope.Songs(m: Model, filter: String, wide: Boolean, onFilter:
                     IconButton({ open = true }) { Icon(Icons.Filled.MoreVert, "More") }
                     DropdownMenu(open, { open = false }) {
                         DropdownMenuItem({ Text("Edit") }, { open = false; m.editing = s })
+                        if (Platform.ringtones) DropdownMenuItem({ Text("Make ringtone") }, { open = false; m.ringing = s })
                         DropdownMenuItem({ Text("Delete", color = Red) }, { open = false; deleting = s })
                     }
                 }
@@ -612,6 +616,87 @@ private fun Connect(m: Model, close: () -> Unit) {
             Field("Public bucket URL", c.publicUrl) { c = c.copy(publicUrl = it) }
             if (m.message.isNotEmpty()) Text(m.message, color = Red)
             Spacer(Modifier.height(160.dp))
+        }
+    }
+}
+
+
+private fun clock(sec: Double): String { val t = sec.toInt().coerceAtLeast(0); return "%d:%02d".format(t / 60, t % 60) }
+
+/** Cut a part of a song, listen to it, then make it the ringtone, notification or alarm sound. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RingtoneMaker(m: Model, s: Song, close: () -> Unit) {
+    val total = s.duration.coerceAtLeast(6.0)
+    var start by remember(s.id) { mutableStateOf(0f) }
+    var length by remember(s.id) { mutableStateOf(minOf(30.0, total).toFloat()) }
+    var kind by remember(s.id) { mutableStateOf(1) }
+    var working by remember { mutableStateOf(false) }
+    var previewing by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    val ui = rememberCoroutineScope()
+    val player = remember { Player { previewing = false } }
+    DisposableEffect(Unit) { onDispose { player.stop() } }
+    val maxLength = minOf(40.0, total).toFloat()
+    val len = length.coerceIn(minOf(5f, maxLength), maxLength)
+    val room = (total.toFloat() - len).coerceAtLeast(0f)
+    val from = start.coerceIn(0f, room)
+
+    // The cut is made from the saved copy of the song, which is fetched first if it was never played here.
+    suspend fun source(): java.io.File? = withContext(Dispatchers.IO) {
+        Cache.file(s.file).takeIf { it.isFile } ?: runCatching { Cache.get(m.cfg.publicUrl, s.file) }.getOrNull()
+    }
+    suspend fun piece(): java.io.File? {
+        val src = source() ?: run { note = "Could not get this song. Check your connection."; return null }
+        val out = java.io.File(Platform.dataDir, "ringtone-cut." + Platform.cutExtension(src))
+        val problem = withContext(Dispatchers.IO) { Platform.cutAudio(src, from.toDouble(), (from + len).toDouble(), out) }
+        if (problem != null) { note = problem; return null }
+        return out
+    }
+
+    Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(close) { Text("Cancel") }
+            Text("Make ringtone", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+        }
+        HorizontalDivider(color = Line)
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Cover(m, s.cover, Modifier.size(72.dp)); Spacer(Modifier.width(12.dp))
+                Column { Text(s.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(s.credit, color = Mute, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            Text("Starts at ${clock(from.toDouble())}", fontWeight = FontWeight.SemiBold)
+            Slider(from, { start = it; player.stop(); previewing = false }, valueRange = 0f..maxOf(room, 0.1f), enabled = room > 0f)
+            Text("Length ${len.toInt()} seconds (ends at ${clock((from + len).toDouble())})", fontWeight = FontWeight.SemiBold)
+            Slider(len, { length = it; player.stop(); previewing = false }, valueRange = minOf(5f, maxLength)..maxOf(maxLength, 5.1f), enabled = maxLength > 5f)
+            Text("Use it as", fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(kind == 1, { kind = 1 }, label = { Text("Ringtone") })
+                FilterChip(kind == 2, { kind = 2 }, label = { Text("Notification") })
+                FilterChip(kind == 4, { kind = 4 }, label = { Text("Alarm") })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton({
+                    if (previewing) { player.stop(); previewing = false }
+                    else ui.launch {
+                        if (m.isPlaying) m.toggle()
+                        working = true; note = ""
+                        val f = piece()
+                        working = false
+                        if (f != null) { previewing = true; player.play(f.toURI().toString(), 1f) { previewing = false; note = "Could not play the preview" } }
+                    }
+                }, enabled = !working) { Text(if (previewing) "Stop" else "Preview") }
+                Button({
+                    ui.launch {
+                        player.stop(); previewing = false; working = true; note = ""
+                        val f = piece()
+                        if (f != null) note = withContext(Dispatchers.IO) { Platform.saveRingtone(f, s.title, kind) }
+                        working = false
+                    }
+                }, enabled = !working) { Text(if (working) "Working…" else "Set") }
+            }
+            if (note.isNotEmpty()) Text(note, color = Purple)
+            Text("Pick the part you like, listen to it, then press Set. The song is not changed.", color = Mute, fontSize = 12.sp)
         }
     }
 }

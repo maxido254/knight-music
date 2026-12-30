@@ -32,6 +32,11 @@ object Platform {
     }
     const val restoresSignIn = false
 
+    const val ringtones = false
+    fun cutAudio(src: File, start: Double, end: Double, out: File): String? = "Ringtones are made on the phone"
+    fun cutExtension(src: File): String = "m4a"
+    fun saveRingtone(file: File, title: String, kind: Int): String = "Ringtones are made on the phone"
+
     fun vaultSaved(): Boolean = true
 
     fun loadVault(): String? = runCatching { String(Crypt32Util.cryptUnprotectData(vault.readBytes())) }.getOrNull()

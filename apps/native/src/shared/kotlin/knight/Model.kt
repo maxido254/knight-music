@@ -66,6 +66,7 @@ class Model(private val scope: CoroutineScope) {
     fun clearSaved() { scope.launch(Dispatchers.IO) { Cache.clearSongs(); savedBytes = 0; savedCount = 0 } }
 
     var editing by mutableStateOf<Song?>(null)
+    var ringing by mutableStateOf<Song?>(null)
     var showDupes by mutableStateOf(false)
     private var libraryTag: String? = null
     private var usedAt = 0L

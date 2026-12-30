@@ -65,6 +65,12 @@ object Platform {
     /** A reinstall can find the saved sign-in, after asking for file access. */
     const val restoresSignIn = true
 
+    /** Cutting a song into a phone ringtone is possible here. */
+    const val ringtones = true
+    fun cutAudio(src: File, start: Double, end: Double, out: File): String? = Ringtones.cut(src, start, end, out)
+    fun cutExtension(src: File): String = Ringtones.extension(src)
+    fun saveRingtone(file: File, title: String, kind: Int): String = Ringtones.save(file, title, kind)
+
     /** Asks once for the access the saved sign-in needs, then reports it. */
     @Composable
     fun VaultAccess(onGranted: () -> Unit) {
