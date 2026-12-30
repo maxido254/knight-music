@@ -440,10 +440,10 @@ private fun Settings(m: Model) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (Platform.ringtones) Column(card.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Playing music", fontWeight = FontWeight.Bold)
-            Check("Play in the background", m.background) { m.setBackground(it) }
+            Check("Play in the background", m.background) { m.chooseBackground(it) }
             Sub(if (m.background) "The music keeps playing when you leave the app or the screen turns off."
                 else "The music pauses when you leave the app or the screen turns off.")
-            Check("Pause when another app plays", m.yields) { m.setYields(it) }
+            Check("Pause when another app plays", m.yields) { m.chooseYields(it) }
             Sub(if (m.yields) "A call, a video or another music app pauses this one, and it carries on afterwards when it can."
                 else "This app keeps playing even when another app is making sound. Unplugging headphones still pauses it.")
         }

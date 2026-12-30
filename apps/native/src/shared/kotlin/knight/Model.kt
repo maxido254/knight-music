@@ -78,12 +78,12 @@ class Model(private val scope: CoroutineScope) {
     private val noBackground = File(Platform.dataDir, "no-background")
     var background by mutableStateOf(!noBackground.exists())
         private set
-    fun setBackground(on: Boolean) { background = on; if (on) noBackground.delete() else noBackground.writeText("1") }
+    fun chooseBackground(on: Boolean) { background = on; if (on) noBackground.delete() else noBackground.writeText("1") }
     /** The music pauses when another app starts playing, or a call comes in. On unless switched off. */
     private val noYield = File(Platform.dataDir, "no-yield")
     var yields by mutableStateOf(!noYield.exists())
         private set
-    fun setYields(on: Boolean) { yields = on; player.yields = on; if (on) noYield.delete() else noYield.writeText("1") }
+    fun chooseYields(on: Boolean) { yields = on; player.yields = on; if (on) noYield.delete() else noYield.writeText("1") }
     /** Called when the app leaves the screen. */
     fun hidden() { if (!background && isPlaying) toggle() }
     private var serviceOn = false
