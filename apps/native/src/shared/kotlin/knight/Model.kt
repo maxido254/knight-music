@@ -527,9 +527,14 @@ class Model(private val scope: CoroutineScope) {
     fun download(onDone: () -> Unit) = work {
         begin()
         try {
-            val files = mutableListOf<File>()
-            val extra = mutableMapOf<File, Fetched>()
-            for (item in results.filter { it.picked }) {
+            val files = java.util.Collections.synchronizedList(mutableListOf<File>())
+            val extra = java.util.Collections.synchronizedMap(mutableMapOf<File, Fetched>())
+            // Two songs are fetched at the same time: the wait for one is spent downloading the other.
+            val turn = kotlinx.coroutines.sync.Semaphore(2)
+            coroutineScope {
+              results.filter { it.picked }.map { item -> async {
+               turn.acquire()
+               try {
                 item.status = "Downloading…"
                 try {
                     val got = io {
@@ -548,6 +553,8 @@ class Model(private val scope: CoroutineScope) {
                     if (e is CancellationException) throw e
                     item.status = e.message ?: "Failed"
                 }
+               } finally { turn.release() }
+              } }.awaitAll()
             }
             if (files.isNotEmpty()) {
                 add(files, extra, auto = true).join()

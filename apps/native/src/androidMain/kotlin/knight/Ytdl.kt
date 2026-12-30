@@ -44,13 +44,13 @@ object Ytdl {
     private fun YoutubeDLRequest.common() {
         addOption("--no-warnings")
         addOption("--force-ipv4")
-        addOption("--socket-timeout", "20")
+        addOption("--socket-timeout", "12")
     }
 
     fun search(query: String, site: String): List<Found> {
         start()
         val q = query.trim()
-        val target = if (q.startsWith("http")) q else (if (site == "soundcloud") "scsearch20:" else "ytsearch20:") + q
+        val target = if (q.startsWith("http")) q else (if (site == "soundcloud") "scsearch12:" else "ytsearch12:") + q
         val request = YoutubeDLRequest(target).apply {
             common()
             addOption("--flat-playlist")
@@ -83,7 +83,10 @@ object Ytdl {
                 addOption("--retries", "10")
                 addOption("--fragment-retries", "10")
                 addOption("--concurrent-fragments", "4")
-                if (plan == 0) addOption("--extractor-args", "youtube:player_client=android_vr")
+                // YouTube slows long single downloads; asking for the file in 10 MB pieces keeps it at full speed.
+                addOption("--http-chunk-size", "10M")
+                // The phone client needs no web page, so skipping it saves several seconds before the download starts.
+                if (plan == 0) addOption("--extractor-args", "youtube:player_client=android_vr;player_skip=webpage,configs")
                 addOption("--write-thumbnail")
                 addOption("--write-info-json")
                 if (plan < 2) addOption("-f", "bestaudio[ext=m4a]/bestaudio[ext=mp3]")
