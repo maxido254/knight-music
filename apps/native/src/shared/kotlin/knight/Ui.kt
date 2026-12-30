@@ -397,7 +397,7 @@ private fun ColumnScope.Upload(m: Model) {
                     Field("Song name", p.title) { p.title = it }
                     Field("Artists, separated by commas", p.artists) { p.artists = it }
                 } else Title(p.title)
-                Sub("${p.status} · ${size(p.file.length())}")
+                Sub("${p.status} · ${size(p.bytes)}")
             }
         }
     }

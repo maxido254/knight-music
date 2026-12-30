@@ -15,6 +15,8 @@ import java.net.URLEncoder
 class Tags(val title: String = "", val artist: String = "", val album: String = "", val duration: Double = 0.0, val cover: ByteArray? = null)
 
 class Pending(val file: File, val tags: Tags, val id: String, val auto: Boolean = false) {
+    /** Measured now, because a published download's file is removed afterwards. */
+    val bytes = file.length()
     var title by mutableStateOf(tags.title)
     var artists by mutableStateOf(tags.artist)
     var status by mutableStateOf("Ready")
@@ -333,6 +335,7 @@ class Model(private val scope: CoroutineScope) {
     fun add(files: List<File>, extra: Map<File, Fetched> = emptyMap(), auto: Boolean = false) = work {
         val known = io { hub.songs() }
         val keys = known.map { Names.songKey(it) }.filter { it.isNotEmpty() }.toHashSet()
+        var skipped = 0
         for (f in files) {
             if (f.extension.lowercase() !in AUDIO) { toast("${f.name}: not a music file"); continue }
             val fx = extra[f]
@@ -355,9 +358,11 @@ class Model(private val scope: CoroutineScope) {
                 (prep.key.isNotEmpty() && prep.key in keys)) p.status = "Already there"
             if (prep.key.isNotEmpty()) keys.add(prep.key)
             // A download that is already in the library is not kept, or it would come back at every start.
-            if (p.status == "Already there" && auto) tidy(p)
+            // Songs that are already in the library are not listed again, so the list only shows what is new.
+            if (p.status == "Already there" && auto) { tidy(p); skipped++; continue }
             queue.add(p)
         }
+        if (skipped > 0) toast("$skipped already in your library")
     }
 
     private fun mime(ext: String) = when (ext) { "mp3" -> "audio/mpeg"; "m4a" -> "audio/mp4"; else -> "audio/$ext" }
@@ -413,6 +418,9 @@ class Model(private val scope: CoroutineScope) {
             apply(text)
             for ((p, _) in batch) { p.status = if (p.id in added) "Published" else "Already there"; tidy(p) }
             if (added.isNotEmpty()) toast("${added.size} published")
+            // Finished downloads leave the list by themselves a few seconds later.
+            val done = batch.map { it.first }.filter { it.auto }
+            if (done.isNotEmpty()) scope.launch { delay(6000); queue.removeAll(done.filter { it.status == "Published" || it.status == "Already there" }) }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             for ((p, _) in batch) p.status = "Failed"
