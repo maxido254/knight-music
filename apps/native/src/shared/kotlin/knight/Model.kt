@@ -43,7 +43,18 @@ class Model(private val scope: CoroutineScope) {
     val queue = mutableStateListOf<Pending>()
     val results = mutableStateListOf<Found>()
 
-    val player = Player { next(ended = true) }
+    val player = Player { next(ended = true) }.also { pl ->
+        // A call, another music app or unplugged headphones pause the song; it carries on by itself after a short interruption.
+        pl.onFocus = { what ->
+            when (what) {
+                "pause" -> if (isPlaying) { pl.pause(); isPlaying = false; interrupted = true }
+                "stop" -> if (isPlaying) { pl.pause(); isPlaying = false }
+                "resume" -> if (interrupted && !isPlaying) { pl.resume(); isPlaying = true }
+            }
+            if (what != "pause") interrupted = false
+        }
+    }
+    private var interrupted = false
     var playing by mutableStateOf<Song?>(null)
     var isPlaying by mutableStateOf(false)
     var position by mutableStateOf(0.0)
@@ -220,11 +231,14 @@ class Model(private val scope: CoroutineScope) {
             val local = Cache.file(song.file)
             val source = if (local.isFile) local.toURI().toString() else "${cfg.publicUrl.trimEnd('/')}/${song.file}"
             player.play(source, volume) { toast("Could not play this song"); isPlaying = false }
+            // Pause pressed while the song was still loading must hold.
+            if (!isPlaying) player.pause()
             if (!local.isFile) io { Cache.get(cfg.publicUrl, song.file) }
         }
     }
 
     fun toggle() {
+        interrupted = false
         if (isPlaying) player.pause() else player.resume()
         isPlaying = !isPlaying
     }

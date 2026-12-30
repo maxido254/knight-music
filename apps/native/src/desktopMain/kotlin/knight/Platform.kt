@@ -101,6 +101,7 @@ object Platform {
 
 class Player(private val onEnd: () -> Unit) {
     private var media: MediaPlayer? = null
+    var onFocus: (String) -> Unit = {}
 
     init {
         javafx.application.Platform.setImplicitExit(false)

@@ -252,7 +252,7 @@ private fun ColumnScope.Songs(m: Model, filter: String, wide: Boolean, onFilter:
     else LazyColumn(card.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) {
         items(list, key = { it.id }) { s ->
             val current = m.playing?.id == s.id
-            Row(Modifier.fillMaxWidth().clickable { m.play(s, list) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clickable { if (current) m.toggle() else m.play(s, list) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Cover(m, s.cover, Modifier.size(48.dp))
                 if (wide) FilledIconButton({ if (current) m.toggle() else m.play(s, list) }, Modifier.padding(start = 10.dp)) {
                     Icon(if (current && m.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play")

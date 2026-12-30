@@ -168,10 +168,43 @@ class Player(private val onEnd: () -> Unit) {
     private var media: MediaPlayer? = null
     private var ready = false
     private var paused = false
+    private var focus: android.media.AudioFocusRequest? = null
+    private var noisyOn = false
+
+    /** "pause" for a call or another app, "stop" when another app takes over for good, "resume" when the sound is free again. */
+    var onFocus: (String) -> Unit = {}
+
+    private val noisy = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { onFocus("stop") }
+    }
+
+    private fun take() {
+        runCatching {
+            val am = Platform.app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val req = focus ?: android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                .setOnAudioFocusChangeListener { change ->
+                    when (change) {
+                        android.media.AudioManager.AUDIOFOCUS_LOSS -> onFocus("stop")
+                        android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> onFocus("pause")
+                        android.media.AudioManager.AUDIOFOCUS_GAIN -> { media?.setVolume(1f, 1f); onFocus("resume") }
+                        android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> media?.setVolume(0.25f, 0.25f)
+                    }
+                }.build().also { focus = it }
+            am.requestAudioFocus(req)
+            if (!noisyOn) {
+                noisyOn = true
+                Platform.app.registerReceiver(noisy, android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+            }
+        }
+    }
+
+    private fun halt() { ready = false; media?.release(); media = null }
 
     fun play(source: String, volume: Float, onError: () -> Unit) {
-        stop()
+        halt()
         paused = false
+        take()
         runCatching {
             media = MediaPlayer().apply {
                 setWakeMode(Platform.app, PowerManager.PARTIAL_WAKE_LOCK)
@@ -186,8 +219,14 @@ class Player(private val onEnd: () -> Unit) {
         }.onFailure { onError() }
     }
     fun pause() { paused = true; if (ready) media?.pause() }
-    fun resume() { paused = false; if (ready) media?.start() }
-    fun stop() { ready = false; media?.release(); media = null }
+    fun resume() { paused = false; take(); if (ready) media?.start() }
+    fun stop() {
+        halt()
+        runCatching {
+            focus?.let { (Platform.app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).abandonAudioFocusRequest(it) }
+            if (noisyOn) { noisyOn = false; Platform.app.unregisterReceiver(noisy) }
+        }
+    }
     fun seek(seconds: Double) { if (ready) media?.seekTo((seconds * 1000).toInt()) }
     fun volume(v: Float) { media?.setVolume(v, v) }
     fun position(): Double = if (ready) (media?.currentPosition ?: 0) / 1000.0 else 0.0
