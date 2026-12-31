@@ -146,6 +146,31 @@ object Platform {
         }
     }
 
+    /** Copies a song into the phone's Music folder (Music/Knight), where other apps and file managers can see it. */
+    fun exportSong(file: File, name: String): String {
+        val ext = file.extension.ifEmpty { "m4a" }
+        val mime = when (ext.lowercase()) { "mp3" -> "audio/mpeg"; "ogg", "opus" -> "audio/ogg"; "flac" -> "audio/flac"; "wav" -> "audio/x-wav"; else -> "audio/mp4" }
+        val display = name.replace(Regex("[^\\p{L}\\p{N} ._,&()'-]"), "").trim().ifEmpty { "Song" } + "." + ext
+        val resolver = app.contentResolver
+        val base = android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val path = Environment.DIRECTORY_MUSIC + "/Knight/"
+        val exists = runCatching {
+            resolver.query(base, arrayOf(android.provider.MediaStore.Audio.Media._ID),
+                "${android.provider.MediaStore.Audio.Media.DISPLAY_NAME}=? AND ${android.provider.MediaStore.Audio.Media.RELATIVE_PATH}=?", arrayOf(display, path), null)?.use { it.moveToFirst() }
+        }.getOrNull() == true
+        if (exists) return "Already saved in Music/Knight"
+        val v = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, display)
+            put(android.provider.MediaStore.Audio.Media.MIME_TYPE, mime)
+            put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, path)
+            put(android.provider.MediaStore.Audio.Media.IS_MUSIC, true)
+        }
+        val uri = runCatching { resolver.insert(base, v) }.getOrNull() ?: return "Could not save the song"
+        val ok = runCatching { resolver.openOutputStream(uri)!!.use { o -> file.inputStream().use { it.copyTo(o) } } }.isSuccess
+        if (!ok) { runCatching { resolver.delete(uri, null, null) }; return "Could not save the song" }
+        return "Saved in Music/Knight"
+    }
+
     /** Keeps the music alive in the background while on. */
     fun playService(on: Boolean) {
         runCatching {

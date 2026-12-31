@@ -264,12 +264,13 @@ private fun ColumnScope.Songs(m: Model, filter: String, wide: Boolean, onFilter:
                     if (wide) Sub("Added ${dates.format(Date(s.addedAt))}" + (if (s.addedBy.isNotEmpty()) " by ${s.addedBy}" else "") +
                         (if (s.genre.isNotEmpty()) " · ${s.genre}" else ""))
                 }
-                if (wide) { Quiet("Edit") { m.editing = s }; Spacer(Modifier.width(8.dp)); Quiet("Delete", color = Red) { deleting = s } }
+                if (wide) { Quiet("Edit") { m.editing = s }; Spacer(Modifier.width(8.dp)); Quiet("Save") { m.saveToPhone(s) }; Spacer(Modifier.width(8.dp)); Quiet("Delete", color = Red) { deleting = s } }
                 else Box {
                     var open by remember { mutableStateOf(false) }
                     IconButton({ open = true }) { Icon(Icons.Filled.MoreVert, "More") }
                     DropdownMenu(open, { open = false }) {
                         DropdownMenuItem({ Text("Edit") }, { open = false; m.editing = s })
+                        DropdownMenuItem({ Text("Save to phone") }, { open = false; m.saveToPhone(s) })
                         if (Platform.ringtones) DropdownMenuItem({ Text("Make ringtone") }, { open = false; m.ringing = s })
                         DropdownMenuItem({ Text("Delete", color = Red) }, { open = false; deleting = s })
                     }

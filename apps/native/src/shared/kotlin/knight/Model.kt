@@ -253,6 +253,15 @@ class Model(private val scope: CoroutineScope) {
         }
     }
 
+    /** Saves a copy of the song in the phone's own Music folder. It is fetched first if it was never played here. */
+    fun saveToPhone(song: Song) = work {
+        val msg = io {
+            val f = Cache.file(song.file).takeIf { it.isFile } ?: Cache.get(cfg.publicUrl, song.file) ?: return@io "Could not get this song. Check your connection."
+            Platform.exportSong(f, (song.credit.ifEmpty { "Unknown" } + " - " + song.title))
+        }
+        toast(msg)
+    }
+
     fun toggle() {
         interrupted = false
         if (isPlaying) player.pause() else player.resume()

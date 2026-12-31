@@ -84,6 +84,14 @@ object Platform {
     fun keepAlive(on: Boolean) {}
     fun playService(on: Boolean) {}
 
+    /** Copies a song into the Music folder of this PC. */
+    fun exportSong(file: File, name: String): String {
+        val dir = File(File(System.getProperty("user.home"), "Music"), "Knight").apply { mkdirs() }
+        val out = File(dir, name.replace(Regex("[\\\\/:*?\"<>|]"), "").trim().ifEmpty { "Song" } + "." + file.extension.ifEmpty { "m4a" })
+        if (out.exists()) return "Already saved in Music\\Knight"
+        return runCatching { file.copyTo(out); "Saved in Music\\Knight" }.getOrDefault("Could not save the song")
+    }
+
     fun readTags(file: File): Tags = runCatching {
         val a = AudioFileIO.read(file)
         val t = a.tag
