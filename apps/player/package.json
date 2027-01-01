@@ -1,0 +1,18 @@
+{
+  "name": "knight-music-player",
+  "productName": "K-night Music",
+  "version": "1.0.0",
+  "description": "K-night Music player for PC",
+  "author": "maxido254",
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "33.2.0",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.maxido.knightmusic",
+    "files": ["main.js", "preload.js", "index.html", "app.css", "app.js", "package.json"],
+    "win": { "target": "nsis" },
+    "nsis": { "artifactName": "K-night-Music-Setup.exe", "oneClick": true, "perMachine": false }
+  }
+}

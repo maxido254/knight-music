@@ -1,0 +1,48 @@
+name: Build music player for PC
+
+on:
+  push:
+    paths: ['apps/player/**', '.github/workflows/player-app.yml']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish a GitHub release with the Windows installer'
+        type: boolean
+        default: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/player
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install
+      - run: npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KnightMusic-windows
+          path: apps/player/dist/*.exe
+
+  release:
+    if: ${{ inputs.release }}
+    needs: [windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: apps-out }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: player-v1.0.${{ github.run_number }}
+        run: |
+          mkdir out
+          cp apps-out/KnightMusic-windows/*.exe "out/KnightMusic-Setup-1.0.${{ github.run_number }}.exe"
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "K-night Music for PC 1.0.${{ github.run_number }}" \
+            --notes "Music player for Windows. Run the .exe, paste your music address once, and play."

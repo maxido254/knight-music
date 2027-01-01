@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src https: http: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'">
+<title>K-night Music</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="navs">
+      <button class="round" id="back" title="Back"></button>
+      <button class="round" id="fwd" title="Forward"></button>
+    </div>
+    <label id="find"><span id="findIcon"></span><input id="q" placeholder="What do you want to play?  (Ctrl+K)" autocomplete="off" spellcheck="false"></label>
+    <div class="topright"><span id="offline" hidden>Offline · saved list</span><button class="round" id="gear" title="Settings"></button></div>
+  </header>
+
+  <nav id="side">
+    <div class="brand"><div class="logo">K</div><div><b>K-night</b><small>Music</small></div></div>
+    <div class="box">
+      <a class="nav" data-go="home"><i data-i="home"></i>Home</a>
+      <a class="nav" data-go="search"><i data-i="search"></i>Search</a>
+    </div>
+    <div class="box library">
+      <div class="libhead"><i data-i="library"></i><b>Your library</b></div>
+      <div class="chips" id="libchips"></div>
+      <div id="libList"></div>
+    </div>
+  </nav>
+
+  <main id="main"><div id="view"></div></main>
+
+  <aside id="now"></aside>
+
+  <footer id="bar">
+    <div class="bl" id="barNow"></div>
+    <div class="bc">
+      <div class="ctl">
+        <button class="ic" id="shuffle" title="Shuffle (S)"></button>
+        <button class="ic big" id="prev" title="Previous"></button>
+        <button class="play" id="toggle" title="Play / pause (Space)"></button>
+        <button class="ic big" id="next" title="Next"></button>
+        <button class="ic" id="repeat" title="Repeat"></button>
+      </div>
+      <div class="seek"><span id="t0">0:00</span><input type="range" id="seek" min="0" max="1000" value="0"><span id="t1">0:00</span></div>
+    </div>
+    <div class="br">
+      <button class="ic" id="panel" title="Now playing panel"></button>
+      <button class="ic" id="mute" title="Mute (M)"></button>
+      <input type="range" id="vol" min="0" max="100" value="80">
+    </div>
+  </footer>
+</div>
+
+<div id="setup" hidden>
+  <div class="card">
+    <div class="logo huge">K</div>
+    <h1>K-night Music</h1>
+    <p id="setupText">Paste your music address once. It looks like <code>https://pub-xxxx.r2.dev</code>.</p>
+    <input id="setupUrl" placeholder="https://pub-….r2.dev" spellcheck="false">
+    <p class="err" id="setupErr"></p>
+    <div class="row"><button class="cta" id="setupGo">Connect</button><button class="ghost" id="setupCancel" hidden>Cancel</button><button class="ghost" id="setupForget" hidden>Forget this address</button></div>
+  </div>
+</div>
+<div id="toast"></div>
+<audio id="a" preload="auto"></audio>
+<script src="app.js"></script>
+</body>
+</html>
